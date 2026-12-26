@@ -74,7 +74,9 @@ A full-screen glass clock over your own lock screen picture. The first click or 
 | Open or close the notch | Point at it, or press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> |
 | Change the volume | Scroll over the closed notch |
 | Keep files at hand | Drag them onto the notch |
-| Pin, move or close a program | Right-click its dock icon |
+| Add something to the dock | Drop a program, shortcut or folder on it, or right-click a running program and choose **Pin to dock** |
+| Change the order of the dock | Drag an icon to its new place |
+| Unpin or close a program | Right-click its dock icon |
 | Add or remove widgets | Click the purple dock button, or use the gear |
 | See your widgets | Press <kbd>Win</kbd> + <kbd>D</kbd> |
 

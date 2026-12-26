@@ -2,6 +2,13 @@
 
 All notable changes to Vecto Notch are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.1.0] - 2026-12-27
+
+### Added
+
+- Drop programs, shortcuts and folders onto the dock to pin them. The icons make room to show where the new one will go, and the original file stays where it is
+- Drag icons in the dock to change their order. Dragging a running program among the pinned ones pins it
+
 ## [1.0.1] - 2026-12-27
 
 ### Changed
@@ -30,5 +37,6 @@ First public release.
 - Tested on Windows 10 22H2 with one screen
 - The program is not code-signed, so SmartScreen may warn on first start
 
+[1.1.0]: https://github.com/Anasnaveed69/vecto-notch/releases/tag/v1.1.0
 [1.0.1]: https://github.com/Anasnaveed69/vecto-notch/releases/tag/v1.0.1
 [1.0.0]: https://github.com/Anasnaveed69/vecto-notch/releases/tag/v1.0.0

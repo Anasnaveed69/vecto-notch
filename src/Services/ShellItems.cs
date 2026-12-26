@@ -52,6 +52,7 @@ namespace VectoNotch
                     ((IShellItem)o).GetDisplayName(0, out n);
                     return n;
                 }
+                if (Directory.Exists(id)) return Path.GetFileName(id.TrimEnd('\\')).Length > 0 ? Path.GetFileName(id.TrimEnd('\\')) : id;
                 var d = FileVersionInfo.GetVersionInfo(id).FileDescription;
                 return string.IsNullOrWhiteSpace(d) ? Path.GetFileNameWithoutExtension(id) : d.Trim();
             }
@@ -121,6 +122,128 @@ namespace VectoNotch
             return list;
         }
 
+        // ---- things dropped on the dock ------------------------------------------------------
+
+        static readonly string PinFolder = Path.Combine(Settings.Folder, "pins");
+        const string IdList = "Shell IDList Array";
+
+        /// <summary>True for programs, shortcuts, folders and Store apps. Quick, because it is asked while dragging.</summary>
+        public static bool CanPin(System.Windows.IDataObject d)
+        {
+            try
+            {
+                var f = d.GetDataPresent(System.Windows.DataFormats.FileDrop) ? d.GetData(System.Windows.DataFormats.FileDrop) as string[] : null;
+                return f != null && f.Length > 0 ? Array.Exists(f, Fits) : d.GetDataPresent(IdList);
+            }
+            catch (Exception ex) { Log.Write(ex); return false; }
+        }
+
+        static bool Fits(string path)
+        {
+            if (Directory.Exists(path)) return true;
+            var e = Path.GetExtension(path).ToLowerInvariant();
+            return File.Exists(path) && (e == ".exe" || e == ".lnk" || e == ".url" || e == ".appref-ms");
+        }
+
+        /// <summary>The dock ids of what was dropped. The dropped files themselves are only read.</summary>
+        public static List<string> Dropped(System.Windows.IDataObject d)
+        {
+            var ids = new List<string>();
+            try
+            {
+                var f = d.GetDataPresent(System.Windows.DataFormats.FileDrop) ? d.GetData(System.Windows.DataFormats.FileDrop) as string[] : null;
+                if (f != null && f.Length > 0) { foreach (var p in f) if (Fits(p)) { var id = PinOf(p); if (id != null && !Has(ids, id)) ids.Add(id); } }
+                else if (d.GetDataPresent(IdList))
+                {
+                    var m = d.GetData(IdList) as MemoryStream;
+                    if (m != null) foreach (var id in FromIdList(m.ToArray())) if (!Has(ids, id)) ids.Add(id);
+                }
+            }
+            catch (Exception ex) { Log.Write(ex); }
+            return ids;
+        }
+
+        /// <summary>
+        /// A plain shortcut stands for its program, so that the running program lights up the same icon. A shortcut
+        /// that carries more, such as a web app or a game, is kept as a copy of its own and survives if the original goes.
+        /// </summary>
+        internal static string PinOf(string path)
+        {
+            var e = Path.GetExtension(path).ToLowerInvariant();
+            if (Directory.Exists(path) || e == ".exe") return path;
+            if (e == ".lnk")
+            {
+                dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                var link = sh.CreateShortcut(path);
+                string target = link.TargetPath, args = link.Arguments;
+                bool plain = string.IsNullOrWhiteSpace(args) && !string.IsNullOrEmpty(target) && target.IndexOf("\\Windows\\Installer\\", StringComparison.OrdinalIgnoreCase) < 0;
+                if (plain && Directory.Exists(target)) return target;
+                if (plain && File.Exists(target) && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return target;
+            }
+            if (path.StartsWith(PinFolder, StringComparison.OrdinalIgnoreCase)) return path;
+            Directory.CreateDirectory(PinFolder);
+            var bytes = File.ReadAllBytes(path);
+            string name = Path.GetFileNameWithoutExtension(path), copy = Path.Combine(PinFolder, name + e);
+            for (int n = 2; File.Exists(copy) && !Same(File.ReadAllBytes(copy), bytes); n++) copy = Path.Combine(PinFolder, name + " " + n + e);
+            File.WriteAllBytes(copy, bytes);
+            return copy;
+        }
+
+        static bool Same(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        /// <summary>Removes our own copy of a shortcut after it was unpinned. Never touches anything else.</summary>
+        public static void Forget(string id)
+        {
+            try { if (id.StartsWith(PinFolder + "\\", StringComparison.OrdinalIgnoreCase) && File.Exists(id)) File.Delete(id); }
+            catch (Exception ex) { Log.Write(ex); }
+        }
+
+        /// <summary>Items dragged out of the list of all apps carry no files, only shell ids.</summary>
+        static List<string> FromIdList(byte[] b)
+        {
+            var list = new List<string>();
+            var h = GCHandle.Alloc(b, GCHandleType.Pinned);
+            try
+            {
+                var start = h.AddrOfPinnedObject();
+                int count = BitConverter.ToInt32(b, 0);
+                var parent = new IntPtr(start.ToInt64() + BitConverter.ToInt32(b, 4));
+                for (int i = 0; i < count && i < 20; i++)
+                {
+                    IntPtr full = ILCombine(parent, new IntPtr(start.ToInt64() + BitConverter.ToInt32(b, 8 + i * 4)));
+                    try
+                    {
+                        object o;
+                        var iid = typeof(IShellItem).GUID;
+                        if (SHCreateItemFromIDList(full, ref iid, out o) != 0) continue;
+                        string name;
+                        ((IShellItem)o).GetDisplayName(0x80018001, out name);          // the app id, relative to its folder
+                        var id = AppOf(name);
+                        if (id != null) list.Add(id);
+                    }
+                    finally { ILFree(full); }
+                }
+            }
+            finally { h.Free(); }
+            return list;
+        }
+
+        /// <summary>Classic programs in that list know their path, which is the better id. Store apps keep their app id.</summary>
+        internal static string AppOf(string app)
+        {
+            if (string.IsNullOrEmpty(app)) return null;
+            dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+            var item = sh.NameSpace("shell:AppsFolder").ParseName(app);
+            if (item == null) return null;
+            string target = item.ExtendedProperty("System.Link.TargetParsingPath") as string;
+            return !string.IsNullOrEmpty(target) && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(target) ? target : Apps + app;
+        }
+
         static bool Has(List<string> l, string s) { return l.Exists(x => string.Equals(x, s, StringComparison.OrdinalIgnoreCase)); }
         static readonly string Explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
@@ -136,6 +259,9 @@ namespace VectoNotch
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
         static extern void SHCreateItemFromParsingName(string path, IntPtr ctx, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+        [DllImport("shell32.dll")] static extern int SHCreateItemFromIDList(IntPtr pidl, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+        [DllImport("shell32.dll")] static extern IntPtr ILCombine(IntPtr a, IntPtr b);
+        [DllImport("shell32.dll")] static extern void ILFree(IntPtr p);
         [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr h, ref Guid iid, out IPropertyStore s);
         [DllImport("ole32.dll")] static extern int PropVariantClear(ref PropVariant v);
 

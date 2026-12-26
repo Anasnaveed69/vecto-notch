@@ -26,6 +26,7 @@ namespace VectoNotch
             public List<IntPtr> Windows = new List<IntPtr>();
             public double X, Scale = 1;             // centre and size, refreshed on every draw
             public readonly Spring Hop = new Spring(0, 0.42, 0.5, 0.05);
+            public readonly Spring Slide = new Spring(0, 0.30, 0.86, 0.1);     // way still to go after the order changed
         }
 
         List<Item> items = new List<Item>();
@@ -59,6 +60,7 @@ namespace VectoNotch
             ShowInTaskbar = false;
             ShowActivated = false;
             Topmost = true;
+            AllowDrop = true;
             Width = 400;
             Height = WinH;
             WindowStartupLocation = WindowStartupLocation.Manual;
@@ -146,7 +148,7 @@ namespace VectoNotch
             foreach (var h in new List<IntPtr>(ids.Keys)) if (!windows.Contains(h)) ids.Remove(h);
 
             var next = new List<Item> { Button("start", "Start"), Button("tasks", "Task manager"), Button("control", "Control center"), Get("|0") };
-            foreach (var p in Settings.Pins ?? new string[0]) { var i = Get(p); i.Pinned = true; next.Add(i); }
+            foreach (var p in trial ?? Settings.Pins ?? new string[0]) { var i = Get(p); i.Pinned = true; next.Add(i); }
             var extra = new List<Item>();
             // Keep running programs in the order they first appeared, so icons do not shuffle on every click.
             foreach (var old in items) if (old.Id != null && !old.Pinned && groups.ContainsKey(old.Id) && !next.Contains(old)) extra.Add(old);
@@ -164,10 +166,14 @@ namespace VectoNotch
                 i.Windows = i.Id != null && groups.TryGetValue(i.Id, out g) ? g : new List<IntPtr>();
                 sig.Append(i.Id ?? i.Glyph).Append(i.Windows.Count).Append(i.Windows.Contains(front) ? '*' : ' ');
             }
+            var before = new Dictionary<Item, double>();
+            foreach (var i in items) before[i] = i.X - Width / 2;
+            bool moved = sig.ToString() != signature && items.Count > 0;
             items = next;
             if (hot >= items.Count) hot = -1;
             width.Target = Wide(0);
             Place();
+            if (moved) Glide(before);
 #if BENCH
             covered = false;            // always on show in bench builds, magnified in the middle, to be photographed
             inside = true;
@@ -236,7 +242,7 @@ namespace VectoNotch
             if (key == painted) return;
             bool first = painted == 0;
             painted = key;
-            if (!first) Paint(new List<Item>(known.Values).FindAll(i => !i.Separator));
+            if (!first) Paint(new List<Item>(known.Values).FindAll(i => i.Id != null || i.Glyph != null));
         }
 
         double Wide(double amount)
@@ -334,7 +340,7 @@ namespace VectoNotch
         void Go()
         {
             width.Target = Wide(0);
-            zoom.Target = inside && onIcons && Settings.DockMagnify ? 1 : 0;
+            zoom.Target = inside && onIcons && Settings.DockMagnify && trial == null ? 1 : 0;
             shelf.Target = HasMods ? 1 : 0;
             drop.Target = WantedDrop;
             glass.Pace = drop.Target > 0 ? GlassLayer.Paused : inside ? GlassLayer.Lively : GlassLayer.Resting;
@@ -349,7 +355,7 @@ namespace VectoNotch
             m |= width.Step(dt);
             m |= aim.Step(dt);
             m |= shelf.Step(dt);
-            foreach (var i in items) m |= i.Hop.Step(dt);
+            foreach (var i in items) { m |= i.Hop.Step(dt); m |= i.Slide.Step(dt); }
             // While they move, the panels are drawn from one ready picture instead of being laid out again.
             bool slides = shelf.Value != shelf.Target || drop.Value != drop.Target || zoom.Value != zoom.Target;
             if (slides != (mods.CacheMode != null)) mods.CacheMode = slides ? new BitmapCache(K) : null;
@@ -358,7 +364,21 @@ namespace VectoNotch
             return m;
         }
 
-        void Apply()
+        /// <summary>After a change of order every icon starts where it was and slides to its new place.</summary>
+        void Glide(Dictionary<Item, double> before)
+        {
+            foreach (var i in items) i.Slide.Snap(0);
+            Lay();
+            foreach (var i in items)
+            {
+                double x;
+                if (i != held && before.TryGetValue(i, out x)) { i.Slide.Value = x - (i.X - Width / 2); i.Slide.Target = 0; }
+            }
+            Ticker.Add(Step);
+        }
+
+        /// <summary>Works out where every icon is now. Returns how much wider magnified icons make the bar.</summary>
+        double Lay()
         {
             double total = 0, mid = Width / 2;
             double x = mid - Wide(0) / 2 + PadX;
@@ -373,7 +393,14 @@ namespace VectoNotch
             }
             total -= Gap;
             double extra = total - (Wide(0) - PadX * 2), at = mid - total / 2;
-            foreach (var i in items) { double w = i.X; i.X = at + w / 2; at += w + Gap; }
+            foreach (var i in items) { double w = i.X; i.X = at + w / 2 + i.Slide.Value; at += w + Gap; }
+            if (held != null) { held.X = Math.Max(Size / 2, Math.Min(Width - Size / 2, mouse - grab)); held.Scale = 1.1; }
+            return extra;
+        }
+
+        void Apply()
+        {
+            double mid = Width / 2, extra = Lay();
             double half = (width.Value + extra) / 2, top = WinH - Lift - BarH + drop.Value;
             Bar = new Rect(mid - half, top, half * 2, BarH);
             glass.Clip = new RectangleGeometry(Bar, 20, 20);
@@ -407,6 +434,13 @@ namespace VectoNotch
             bool over = x >= Bar.Left - 4 && x <= Bar.Right + 4 && y <= WinH + 1 && y >= (hot >= 0 ? WinH - Lift - PadY - Size * (1 + Grow) - 4 : WinH - Lift - BarH - 2);
             bool pics = preview.Holds(p, (int)(40 * k));
             if (menu) return;
+            if (held != null) { since = DateTime.UtcNow; return; }
+            if (dropping)
+            {
+                // Windows reports a drag all the time while it is above the dock, so silence means that it left.
+                if ((DateTime.UtcNow - lastOver).TotalMilliseconds < 250) { since = DateTime.UtcNow; return; }
+                EndDrop();
+            }
             bool icons = over;
             over |= pics || (HasMods && inside && x >= Shelf.Left - 4 && x <= Shelf.Right + 4 && y >= Shelf.Top - 4 && y <= WinH);
             if (over && (icons || pics) != onIcons) { onIcons = icons || pics; if (!onIcons) hot = -1; Go(); }
@@ -431,7 +465,7 @@ namespace VectoNotch
         {
             if (pics) return;
             var now = DateTime.UtcNow;
-            bool ok = Settings.DockPreviews && onIcons && hot >= 0 && hot < items.Count && items[hot].Windows.Count > 0 && !down;
+            bool ok = trial == null && Settings.DockPreviews && onIcons && hot >= 0 && hot < items.Count && items[hot].Windows.Count > 0 && !down;
             double rest = (now - hotSince).TotalMilliseconds;
             if (!ok) { if (preview.Open && rest > 160) preview.Dismiss(); return; }
             if (rest < (preview.Open ? 90 : 420)) return;
@@ -443,6 +477,8 @@ namespace VectoNotch
         {
             var at = e.GetPosition(root);
             mouse = at.X;
+            if (down && held == null && press != null && Math.Abs(mouse - pressX) > 7) Carry(press);
+            if (held != null) { Aim(held.Id); Ticker.Add(Step); return; }
             if (HasMods && at.Y < Bar.Top - 16 && at.Y > Shelf.Top)        // over the panels: they handle the mouse themselves
             {
                 if (hot >= 0) { hot = -1; hotSince = DateTime.UtcNow; face.InvalidateVisual(); }
@@ -463,11 +499,150 @@ namespace VectoNotch
             return -1;
         }
 
-        protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { down = true; face.InvalidateVisual(); }
+        protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+        {
+            down = true;
+            press = hot >= 0 && hot < items.Count && items[hot].Id != null ? items[hot] : null;
+            pressX = e.GetPosition(root).X;
+            face.InvalidateVisual();
+        }
+
+        // ---- changing the order, and dropping new things -----------------------------------------
+
+        const string Gapped = "*drop";  // stands for the place where a dropped app will go
+        string[] trial;                 // the pins as they would be if the mouse were released now
+        Item press, held;               // pressed, and carried along with the pointer
+        double pressX, grab;
+        bool dropping;
+        DateTime lastOver;
+
+        void Carry(Item i)
+        {
+            if (!CaptureMouse()) return;
+            held = i;
+            grab = pressX - i.X;
+            hot = -1;
+            preview.Dismiss();
+            trial = Settings.Pins ?? new string[0];
+            i.Slide.Snap(0);
+            Aim(i.Id);
+            Go();
+        }
+
+        /// <summary>Puts id between the pins to the left and right of the pointer, and lets the others make room.</summary>
+        void Aim(string id)
+        {
+            var pins = new List<string>(trial ?? Settings.Pins ?? new string[0]);
+            int was = pins.FindIndex(p => string.Equals(p, id, StringComparison.OrdinalIgnoreCase));
+            if (was >= 0) pins.RemoveAt(was);
+            double x = held != null ? mouse - grab : mouse;
+            int at = 0;
+            foreach (var p in pins) { var i = Get(p); if (i.X - i.Slide.Value < x) at++; }
+            // A running program that is not pinned stays where it is until it is carried in among the pins.
+            if (was < 0 && held != null && at == pins.Count)
+            {
+                var edge = items.Find(i => i.Separator && items.IndexOf(i) > 3);
+                if (edge != null && x > edge.X - edge.Slide.Value) return;
+            }
+            if (at == was) return;
+            pins.Insert(at, id);
+            trial = pins.ToArray();
+            Refresh();
+        }
+
+        /// <summary>keep: false puts everything back.</summary>
+        void PutDown(bool keep)
+        {
+            if (held == null) return;
+            var i = held;
+            double x = i.X;
+            var pins = trial;
+            held = null;
+            press = null;
+            trial = null;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            if (keep && pins != null && string.Join("|", pins) != string.Join("|", Settings.Pins ?? new string[0])) { Settings.Pins = pins; Settings.Save(); }
+            Refresh();
+            i.Slide.Snap(0);
+            Lay();
+            i.Slide.Value = x - i.X;
+            i.Slide.Target = 0;
+            since = DateTime.UtcNow;
+            Go();
+        }
+
+        protected override void OnLostMouseCapture(MouseEventArgs e) { down = false; PutDown(false); }
+
+        protected override void OnDragEnter(DragEventArgs e) { Over(e); }
+        protected override void OnDragOver(DragEventArgs e) { Over(e); }
+
+        void Over(DragEventArgs e)
+        {
+            e.Handled = true;
+            if (!dropping)
+            {
+                if (!ShellItems.CanPin(e.Data)) { e.Effects = DragDropEffects.None; return; }
+                dropping = true;
+                hot = -1;
+                preview.Dismiss();
+                // The dock may be tucked away behind a window: the pointer at the screen edge brings it out.
+                inside = true;
+                since = DateTime.UtcNow;
+                Get(Gapped).Name = "Add to dock";
+                watch.Start();
+            }
+            // Never "move": that would make Explorer delete the original.
+            e.Effects = (e.AllowedEffects & DragDropEffects.Link) != 0 ? DragDropEffects.Link : e.AllowedEffects & DragDropEffects.Copy;
+            lastOver = DateTime.UtcNow;
+            mouse = e.GetPosition(root).X;
+            if (trial == null) trial = Settings.Pins ?? new string[0];
+            Aim(Gapped);
+            int h = items.IndexOf(Get(Gapped));
+            if (h != hot) { hot = h; Go(); }
+        }
+
+        void EndDrop()
+        {
+            dropping = false;
+            trial = null;
+            hot = -1;
+            Refresh();
+            Go();
+        }
+
+        protected override void OnDrop(DragEventArgs e)
+        {
+            e.Handled = true;
+            int at = trial == null ? -1 : Array.IndexOf(trial, Gapped);
+            var ids = dropping ? ShellItems.Dropped(e.Data) : new List<string>();
+            e.Effects = ids.Count == 0 ? DragDropEffects.None : (e.AllowedEffects & DragDropEffects.Link) != 0 ? DragDropEffects.Link : e.AllowedEffects & DragDropEffects.Copy;
+            if (ids.Count > 0) Settings.Pins = Insert(Settings.Pins, ids, at);
+            if (ids.Count > 0) Settings.Save();
+            hotSince = DateTime.UtcNow.AddSeconds(1);
+            EndDrop();
+            foreach (var id in ids) Get(id).Hop.Velocity = -220;
+            if (ids.Count == 0) App.Window.Say("That cannot be added");
+        }
+
+        /// <summary>Puts ids into the pins at a place. Something that is pinned already moves there.</summary>
+        internal static string[] Insert(string[] pins, List<string> ids, int at)
+        {
+            var l = new List<string>(pins ?? new string[0]);
+            if (at < 0 || at > l.Count) at = l.Count;
+            foreach (var id in ids)
+            {
+                int was = l.FindIndex(p => string.Equals(p, id, StringComparison.OrdinalIgnoreCase));
+                if (was >= 0) { l.RemoveAt(was); if (was < at) at--; }
+                l.Insert(at++, id);
+            }
+            return l.ToArray();
+        }
 
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
             down = false;
+            press = null;
+            if (held != null) { hotSince = DateTime.UtcNow.AddSeconds(1); PutDown(true); return; }
             face.InvalidateVisual();
             preview.Dismiss();
             hotSince = DateTime.UtcNow.AddSeconds(1.5);
@@ -577,7 +752,7 @@ namespace VectoNotch
             else if (id == 13) Tools.ShowDesktop();
             else if (id == 7 || id == 12) App.Window.Open(NotchWindow.SettingsPage, 5);
             else if (id == 8) { Settings.HideTaskbar = !Settings.HideTaskbar; Settings.Save(); }
-            else if (id == 2) { if (i.Pinned) { pins.RemoveAt(at); i.Pinned = false; } else pins.Add(i.Id); }
+            else if (id == 2) { if (i.Pinned) { pins.RemoveAt(at); i.Pinned = false; ShellItems.Forget(i.Id); } else pins.Add(i.Id); }
             else if (id == 3) foreach (var h in open) Native.PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero);
             else if (id == 4 || id == 5) { pins.RemoveAt(at); pins.Insert(at + (id == 4 ? -1 : 1), i.Id); }
             if (id == 2 || id == 4 || id == 5) { Settings.Pins = pins.ToArray(); Settings.Save(); }
@@ -592,6 +767,9 @@ namespace VectoNotch
             readonly DockWindow d;
             static readonly Brush Solid = Theme.Solid(0xFF0B0C0E), Tile = Theme.Solid(0x26FFFFFF), Sep = Theme.Solid(0x33FFFFFF), Tip = Theme.Solid(0xF01A1C21);
 
+            static readonly Pen Place = MakePlace();
+            static Pen MakePlace() { var p = new Pen(Theme.Solid(0xB0FFFFFF), 1.6) { DashStyle = new DashStyle(new double[] { 3, 2.4 }, 0), DashCap = PenLineCap.Round }; p.Freeze(); return p; }
+
             public Face(DockWindow d)
             {
                 this.d = d;
@@ -604,13 +782,16 @@ namespace VectoNotch
                 if (d.drop.Value > BarH) return;
                 if (!d.glass.Ready) dc.DrawRoundedRectangle(Solid, new Pen(Theme.Line, 1), d.Bar, 20, 20);
                 double floor = d.Bar.Bottom - PadY, ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-                for (int n = 0; n < d.items.Count; n++)
+                for (int c = 0; c <= d.items.Count; c++)
                 {
+                    // The carried icon comes last, on top of the others.
+                    int n = c < d.items.Count ? c : d.held == null ? -1 : d.items.IndexOf(d.held);
+                    if (n < 0 || (c < d.items.Count && d.items[n] == d.held)) continue;
                     var i = d.items[n];
                     if (i.Separator) { dc.DrawRectangle(Sep, null, new Rect(i.X - 0.5, d.Bar.Top + 16, 1, BarH - 32)); continue; }
                     double s = Size * i.Scale;
-                    var r = new Rect(i.X - s / 2, floor - s + i.Hop.Value, s, s);
-                    bool pressed = d.down && n == d.hot;
+                    var r = new Rect(i.X - s / 2, floor - s + i.Hop.Value - (i == d.held ? 5 : 0), s, s);
+                    bool pressed = d.down && n == d.hot && d.held == null;
                     if (pressed) dc.PushOpacity(0.6);
                     if (i.Image != null)
                     {
@@ -619,6 +800,7 @@ namespace VectoNotch
                         if (i.Scale == 1) r = new Rect(Math.Round(r.X * ppd) / ppd, Math.Round(r.Y * ppd) / ppd, pic.PixelWidth / ppd, pic.PixelHeight / ppd);
                         dc.DrawImage(pic, r);
                     }
+                    else if (d.dropping && n == d.hot) dc.DrawRoundedRectangle(Tile, Place, Rect.Inflate(r, -4, -4), 12, 12);
                     else dc.DrawRoundedRectangle(Tile, null, Rect.Inflate(r, -4, -4), 10, 10);
                     if (pressed) dc.Pop();
                     if (i.Windows.Count > 0)
