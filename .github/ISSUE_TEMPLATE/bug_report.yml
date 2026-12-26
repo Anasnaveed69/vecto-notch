@@ -1,0 +1,38 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Vecto Notch version
+      description: Shown at the top of the settings page
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Press Win+R and run winver
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: screens
+    attributes:
+      label: Screens
+      placeholder: One screen, 1920x1080, 125% scaling
+  - type: textarea
+    id: log
+    attributes:
+      label: Error log
+      description: The matching part of %APPDATA%\VectoNotch\error.log, if it exists. Remove anything private first.
+      render: text

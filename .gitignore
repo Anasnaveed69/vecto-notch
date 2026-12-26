@@ -1,0 +1,7 @@
+dist/
+*.log
+.vs/
+.idea/
+.vscode/
+.claude/
+Thumbs.db
