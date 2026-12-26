@@ -43,7 +43,7 @@ namespace VectoNotch
             return new AppIcon(Array.ConvertAll(sizes, n => Paint(new Art { Glyph = glyph, Plate = plate }, true, n)));
         }
 
-        sealed class Art { public BitmapSource Image; public string Glyph; public bool Tile, Dark; public double Zoom = 1; public Brush Plate; public Art Lifted; }
+        sealed class Art { public BitmapSource Image; public string Glyph; public bool Tile, Dark; public double Zoom = 1, Fill, Part = 0.78; public Brush Plate; public Art Lifted; }
 
         /// <summary>Cuts away the empty border and finds out whether the picture is already a full tile.</summary>
         static Art Study(BitmapSource src)
@@ -69,7 +69,7 @@ namespace VectoNotch
             double fill = solid / (cw * (double)ch), shape = cw / (double)ch;
             var cut = new CroppedBitmap(src, new Int32Rect(l, t, cw, ch));
             cut.Freeze();
-            var a1 = new Art { Image = cut, Tile = fill > 0.90 && shape > 0.93 && shape < 1.07 && en > 0 };
+            var a1 = new Art { Image = cut, Fill = fill, Tile = fill > 0.90 && shape > 0.93 && shape < 1.07 && en > 0 };
             if (a1.Tile)
             {
                 eb /= en; eg /= en; er /= en;
@@ -123,7 +123,7 @@ namespace VectoNotch
             return r;
         }
 
-        static readonly Brush Graphite = Sky.Down(0x4B505C, 0x15171C);
+        static readonly Brush Black = Sky.Down(0x2A2D35, 0x050608);
         static readonly Pen Edge = MakeEdge();
         static Pen MakeEdge()
         {
@@ -199,9 +199,10 @@ namespace VectoNotch
 
         static BitmapSource Paint(Art a, bool plate, int n)
         {
-            // Pure black would melt into the dark dock, so the symbol gets a graphite plate that is lit from above.
-            bool graphite = plate && a.Dark && a.Lifted != null;
-            if (graphite) a = new Art { Image = a.Lifted.Image, Plate = Graphite, Dark = true };
+            // Black looks smaller than white beside it, and melts into the dark dock. So this tile and its symbol are a
+            // little larger. Symbols that fill their corners need more room, or they would touch the round edge.
+            bool black = plate && a.Dark && a.Lifted != null;
+            if (black) a = new Art { Image = a.Lifted.Image, Plate = Black, Dark = true, Part = a.Lifted.Fill < 0.8 ? 0.89 : 0.78 };
             var v = new DrawingVisual();
             RenderOptions.SetBitmapScalingMode(v, BitmapScalingMode.HighQuality);
             using (var dc = v.RenderOpen())
@@ -214,13 +215,13 @@ namespace VectoNotch
                 }
                 else
                 {
-                    double m = Math.Round(n * Margin);
+                    double m = Math.Round(n * (black ? Margin / 2 : Margin));
                     var box = new Rect(m, m, n - 2 * m, n - 2 * m);
                     for (int i = 3; i > 0; i--)
                         dc.DrawGeometry(Theme.Solid(Color.FromArgb(22, 0, 0, 0)), null, Squircle(Rect.Offset(Rect.Inflate(box, i * n * 0.006, i * n * 0.006), 0, n * 0.016)));
                     var g = Squircle(box);
                     dc.DrawGeometry(a.Plate, null, g);
-                    double part = a.Tile ? a.Zoom : 0.78, k = Math.Min(box.Width * part / iw, box.Height * part / ih);
+                    double part = a.Tile ? a.Zoom : a.Part, k = Math.Min(box.Width * part / iw, box.Height * part / ih);
                     dc.PushClip(g);
                     if (a.Glyph != null) Glyph.Draw(dc, a.Glyph, Rect.Inflate(box, -box.Width * 0.19, -box.Height * 0.19), Brushes.White);
                     else Centre(dc, a.Image, k, n);
@@ -228,8 +229,8 @@ namespace VectoNotch
                     if (a.Dark)
                     {
                         // A black tile would melt into the dark dock, so its edge is brighter.
-                        double e = Math.Max(1.2, n * 0.018);
-                        dc.DrawGeometry(null, new Pen(VectoNotch.Paint.Fade(90, 0xB4FFFFFF, 0x70FFFFFF), e), Squircle(Rect.Inflate(box, -e / 2, -e / 2)));
+                        double e = Math.Max(1, n * (black ? 0.014 : 0.018));
+                        dc.DrawGeometry(null, new Pen(black ? VectoNotch.Paint.Fade(90, 0x70FFFFFF, 0x3CFFFFFF) : VectoNotch.Paint.Fade(90, 0xB4FFFFFF, 0x70FFFFFF), e), Squircle(Rect.Inflate(box, -e / 2, -e / 2)));
                     }
                     else dc.DrawGeometry(null, Edge, Squircle(Rect.Inflate(box, -0.5, -0.5)));
                 }
