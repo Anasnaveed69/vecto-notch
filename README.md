@@ -9,9 +9,9 @@
 Free, open source, and one small file.
 
 [![Build](https://github.com/Anasnaveed69/vecto-notch/actions/workflows/build.yml/badge.svg)](https://github.com/Anasnaveed69/vecto-notch/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/Anasnaveed69/vecto-notch?label=release&color=5aa2ff)](https://github.com/Anasnaveed69/vecto-notch/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-4fd69c)](LICENSE)
-![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-2467e8)
+[![Release](assets/badges/release.svg)](https://github.com/Anasnaveed69/vecto-notch/releases/latest)
+[![License: MIT](assets/badges/license.svg)](LICENSE)
+![Windows 10 and 11](assets/badges/windows.svg)
 
 [**Download**](https://github.com/Anasnaveed69/vecto-notch/releases/latest/download/VectoNotch.exe) · [Features](#features) · [Getting started](#getting-started) · [Privacy](#privacy) · [Build it yourself](#build-it-yourself)
 
