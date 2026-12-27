@@ -14,7 +14,7 @@ body:
     attributes:
       label: Vecto Notch version
       description: Shown at the top of the settings page
-      placeholder: 1.1.0
+      placeholder: 1.2.0
     validations:
       required: true
   - type: input

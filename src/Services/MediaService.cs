@@ -36,8 +36,12 @@ namespace VectoNotch
         /// <summary>The media API needs Windows 10 1809. On older builds the rest of the app keeps working.</summary>
         public async void Start()
         {
-            try { await Connect(); }
-            catch (Exception ex) { Log.Write(ex); }
+            for (int n = 1; ; n++)
+            {
+                try { await Connect(); return; }
+                catch (Exception ex) { if (n == 6) { Log.Write(ex); return; } }
+                await Task.Delay(5000);             // the service behind it may still be starting
+            }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

@@ -100,26 +100,109 @@ namespace VectoNotch
             catch { return null; }
         }
 
-        /// <summary>Programs pinned to the Windows taskbar, used to fill the dock the first time.</summary>
-        public static List<string> TaskbarPins()
+        // ---- pins of the Windows taskbar -----------------------------------------------------
+
+        const string Taskband = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";
+
+        static byte[] Favorites()
         {
-            var list = new List<string>();
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Taskband)) return k == null ? null : k.GetValue("Favorites") as byte[];
+        }
+
+        /// <summary>Changes whenever something is pinned to the taskbar or removed from it. Cheap enough to ask every second.</summary>
+        public static int TaskbarMark()
+        {
             try
             {
-                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
-                var t = Type.GetTypeFromProgID("WScript.Shell");
-                dynamic sh = Activator.CreateInstance(t);
-                if (Directory.Exists(dir))
-                    foreach (var f in Directory.GetFiles(dir, "*.lnk"))
-                    {
-                        string target = sh.CreateShortcut(f).TargetPath;
-                        if (string.IsNullOrEmpty(target) && Path.GetFileName(f).IndexOf("Explorer", StringComparison.OrdinalIgnoreCase) >= 0) target = Explorer;
-                        if (!string.IsNullOrEmpty(target) && File.Exists(target) && !Has(list, target)) list.Add(target);
-                    }
+                var b = Favorites();
+                if (b == null) return 0;
+                uint h = 2166136261;
+                foreach (var x in b) h = (h ^ x) * 16777619;
+                return (int)h;
             }
-            catch (Exception ex) { Log.Write(ex); }
+            catch { return 0; }
+        }
+
+        /// <summary>Everything pinned to the taskbar, in its order. complete is false when something could not be read just now.</summary>
+        public static List<string> OnTaskbar(out bool complete)
+        {
+            var list = new List<string>();
+            complete = false;
+            try
+            {
+                var b = Favorites();
+                if (b == null) return list;
+                complete = true;
+                // For every pin a zero, a length, and the shell's own id of the item. 255 ends the list.
+                for (int i = 0; i + 5 < b.Length && b[i] == 0;)
+                {
+                    int n = BitConverter.ToInt32(b, i + 1);
+                    if (n <= 0 || i + 5 + n > b.Length) { complete = false; break; }
+                    try
+                    {
+                        var id = Pinned(b, i + 5, n);
+                        if (id == null) complete = false;
+                        else if (!Has(list, id)) list.Add(id);
+                    }
+                    catch (Exception) { complete = false; }           // its program is gone, or not ready yet
+                    i += 5 + n;
+                }
+            }
+            catch (Exception ex) { Log.Write(ex); complete = false; }
+            return list;
+        }
+
+        static string Pinned(byte[] b, int at, int n)
+        {
+            var p = Marshal.AllocHGlobal(n + 2);
+            try
+            {
+                Marshal.Copy(b, at, p, n);
+                Marshal.WriteInt16(p, n, 0);
+                object o;
+                var iid = typeof(IShellItem).GUID;
+                if (SHCreateItemFromIDList(p, ref iid, out o) != 0) return null;
+                string name;
+                ((IShellItem)o).GetDisplayName(0x80028000, out name);
+                if (string.IsNullOrEmpty(name)) return null;
+                if (name.IndexOf(":\\") < 0) return AppOf(name);
+                if (!File.Exists(name)) return null;
+                // The shortcut of the File Explorer points to nothing at all.
+                if (Path.GetFileName(name).IndexOf("File Explorer", StringComparison.OrdinalIgnoreCase) >= 0) return Explorer;
+                dynamic link = ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"))).CreateShortcut(name);
+                return Direct((string)link.TargetPath, (string)link.Arguments) ?? PinOf(name);
+            }
+            finally { Marshal.FreeHGlobal(p); }
+        }
+
+        /// <summary>
+        /// Windows adds options to its own pins, such as the browser profile. Those still stand for the program, or it
+        /// would show up a second time while it runs. Web apps and games name what they start: "--app-id", "-applaunch".
+        /// </summary>
+        internal static string Direct(string target, string options)
+        {
+            bool program = !string.IsNullOrEmpty(target) && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && target.IndexOf("\\Windows\\Installer\\", StringComparison.OrdinalIgnoreCase) < 0 && File.Exists(target);
+            return program && (options ?? "").IndexOf("-app", StringComparison.OrdinalIgnoreCase) < 0 ? target : null;
+        }
+
+        /// <summary>Used to fill the dock the first time.</summary>
+        public static List<string> TaskbarPins()
+        {
+            bool all;
+            var list = OnTaskbar(out all);
             if (!Has(list, Explorer)) list.Insert(0, Explorer);
             return list;
+        }
+
+        /// <summary>
+        /// What the dock should add because it is new on the taskbar. seen is what the taskbar had last time, so
+        /// something the user took off the dock does not come back. Null means that an older version never noted it:
+        /// that one left out Store apps, so only those are caught up on.
+        /// </summary>
+        internal static List<string> NewPins(string[] pins, string[] seen, List<string> now)
+        {
+            var have = new List<string>(pins ?? new string[0]);
+            return now.FindAll(id => !Has(have, id) && (seen == null ? id.StartsWith(Apps, StringComparison.OrdinalIgnoreCase) : !Has(new List<string>(seen), id)));
         }
 
         // ---- things dropped on the dock ------------------------------------------------------
@@ -249,6 +332,8 @@ namespace VectoNotch
 
         public static void Launch(string id)
         {
+            // Without a desktop, "explorer.exe" would become the desktop instead of opening something.
+            if (!Taskbar.Ready) { App.Window.Say("Windows is still starting"); return; }
             try
             {
                 if (id.StartsWith(Apps, StringComparison.OrdinalIgnoreCase)) Process.Start("explorer.exe", id);
@@ -326,21 +411,14 @@ namespace VectoNotch
             {
                 if (hide)
                 {
-                    if (!File.Exists(Marker))
-                    {
-                        Directory.CreateDirectory(Settings.Folder);
-                        File.WriteAllText(Marker, "Vecto Notch hid the taskbar and will bring it back. " + (AutoHide ? "" : Auto));
-                    }
+                    if (!gone) { gone = true; early = !Ready; DesktopWatch.Changed += Keep; }
+                    Watch(early ? 90 : 1.5);
 #if !PREVIEW
                     if (guard == null) guard = Process.Start(new ProcessStartInfo(Program.ExePath, "--guard " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
 #endif
-                    if (!gone) { gone = true; DesktopWatch.Changed += Keep; }
-                    Keep();
-                    // Windows shows the bar once more after auto-hide starts.
-                    foreach (int ms in new[] { 60, 150, 300, 600 }) Tools.Later(ms, delegate { if (gone) Keep(); });
                     return;
                 }
-                if (gone) { gone = false; DesktopWatch.Changed -= Keep; }
+                if (gone) { gone = false; soon.Stop(); DesktopWatch.Changed -= Keep; }
                 if (File.Exists(Marker))
                 {
                     bool auto = File.ReadAllText(Marker).Contains(Auto);
@@ -348,14 +426,76 @@ namespace VectoNotch
                     if (auto) AutoHide = false;
                     File.Delete(Marker);
                 }
+                marked = false;
                 if (guard != null) { try { guard.Kill(); } catch (InvalidOperationException) { } guard = null; }
             }
             catch (Exception ex) { Log.Write(ex); }
         }
 
+        /// <summary>False for a short while after sign-in, until Windows has made its desktop.</summary>
+        public static bool Ready { get { return Native.FindWindow("Shell_TrayWnd", null) != IntPtr.Zero; } }
+
+        static readonly System.Windows.Threading.DispatcherTimer soon = MakeSoon();
+        static DateTime until;
+
+        static System.Windows.Threading.DispatcherTimer MakeSoon()
+        {
+            var t = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(30) };
+            t.Tick += delegate
+            {
+                Keep();
+                if (DateTime.UtcNow > until) { early = false; t.Stop(); }
+            };
+            return t;
+        }
+
+        /// <summary>The desktop is complete now, after sign-in or after Explorer was restarted.</summary>
+        public static void Again() { early = false; if (gone) Watch(1.5); }
+
+        /// <summary>
+        /// Hides the bar now and looks closely for a while, because Windows shows it once more after auto-hide
+        /// starts. Before the desktop exists it keeps looking, so the bar is gone as soon as it is born.
+        /// </summary>
+        static void Watch(double seconds)
+        {
+            until = DateTime.UtcNow.AddSeconds(seconds);
+            Keep();
+            soon.Start();
+        }
+
+        static bool marked, early;
+
+        /// <summary>What Windows will start with. Unlike AutoHide this does not wait for Explorer.</summary>
+        static bool SavedAutoHide
+        {
+            get
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3"))
+                {
+                    var b = k == null ? null : k.GetValue("Settings") as byte[];
+                    return b != null && b.Length > 8 && (b[8] & 1) != 0;
+                }
+            }
+        }
+
         /// <summary>Explorer shows the bar again now and then, for example after it restarts.</summary>
         static void Keep()
         {
+            if (!marked && Ready)
+            {
+                marked = true;
+                if (!File.Exists(Marker))
+                {
+                    Directory.CreateDirectory(Settings.Folder);
+                    File.WriteAllText(Marker, "Vecto Notch hid the taskbar and will bring it back. " + ((early ? SavedAutoHide : AutoHide) ? "" : Auto));
+                }
+            }
+            if (early)
+            {
+                // Explorer is still busy starting. A question to it would hold up the whole notch, so the bar is only hidden.
+                foreach (var h in Bars()) if (Native.IsWindowVisible(h)) Native.ShowWindowAsync(h, 0);
+                return;
+            }
             foreach (var h in Bars())
                 if (Native.IsWindowVisible(h)) { if (!AutoHide) AutoHide = true; Native.ShowWindow(h, 0); }
         }

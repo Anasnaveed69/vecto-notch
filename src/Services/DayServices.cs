@@ -20,7 +20,7 @@ namespace VectoNotch
     internal static class Weather
     {
         static readonly DispatcherTimer again = new DispatcherTimer(DispatcherPriority.Background);
-        static int id;
+        static int id, failed;
 
         public static bool Known;
         public static double Temp, Feels, Wind, Humidity;
@@ -42,7 +42,9 @@ namespace VectoNotch
                 "https://api.open-meteo.com/v1/forecast?latitude={0:0.00}&longitude={1:0.00}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day" +
                 "&hourly=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=auto&forecast_days=6", Settings.Lat, Settings.Lon));
             if (mine != id) return;
-            again.Interval = TimeSpan.FromMinutes(j == null ? 3 : 20);
+            // Right after sign-in the network may need a moment, so the first tries follow each other quickly.
+            failed = j == null ? failed + 1 : 0;
+            again.Interval = j != null ? TimeSpan.FromMinutes(20) : failed <= 8 ? TimeSpan.FromSeconds(10) : TimeSpan.FromMinutes(3);
             again.Start();
             if (j == null) return;                  // offline: keep showing the last forecast
             try { Read(j); }
@@ -265,7 +267,7 @@ namespace VectoNotch
         {
             bool before = Today >= Settings.WaterGoal;
             total = Math.Max(0, Math.Min(20000, Today + ml));
-            try { Directory.CreateDirectory(Settings.Folder); File.WriteAllText(FilePath, day.ToString("yyyy-MM-dd") + " " + total); }
+            try { Directory.CreateDirectory(Settings.Folder); File.WriteAllText(FilePath, day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " " + total); }
             catch (Exception ex) { Log.Write(ex); }
             if (Changed != null) Changed();
             if (!before && total >= Settings.WaterGoal) App.Window.Say("Water goal reached", 3);

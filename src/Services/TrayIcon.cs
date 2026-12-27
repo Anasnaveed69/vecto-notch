@@ -9,7 +9,7 @@ namespace VectoNotch
         public const int Message = 0x8001;
         readonly IntPtr hwnd;
         readonly IntPtr[] icon = new IntPtr[1];
-        public Action Open, OpenSettings, Quit;
+        public Action Open, OpenSettings, Quit, TurnOff;
 
         public TrayIcon(IntPtr hwnd)
         {
@@ -43,12 +43,13 @@ namespace VectoNotch
         void Menu()
         {
             var m = Native.CreatePopupMenu();
-            bool auto = Settings.RunAtStartup;
+            bool auto = Startup.On;
             Native.AppendMenu(m, 0, new IntPtr(1), "Open Vecto Notch");
             Native.AppendMenu(m, 0, new IntPtr(2), "Settings");
             Native.AppendMenu(m, auto ? 8u : 0u, new IntPtr(3), "Start with Windows");
             Native.AppendMenu(m, 0x800, IntPtr.Zero, null);
-            Native.AppendMenu(m, 0, new IntPtr(4), "Quit");
+            Native.AppendMenu(m, 0, new IntPtr(4), "Quit for now");
+            Native.AppendMenu(m, 0, new IntPtr(5), "Turn off completely");
             Native.POINT p;
             Native.GetCursorPos(out p);
             Native.SetForegroundWindow(hwnd);       // otherwise the menu does not close when clicking elsewhere
@@ -56,8 +57,9 @@ namespace VectoNotch
             Native.DestroyMenu(m);
             if (id == 1) Open();
             else if (id == 2) OpenSettings();
-            else if (id == 3) Settings.RunAtStartup = !auto;
+            else if (id == 3) Startup.On = !auto;
             else if (id == 4) Quit();
+            else if (id == 5) TurnOff();
         }
     }
 }

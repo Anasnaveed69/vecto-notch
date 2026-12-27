@@ -181,11 +181,23 @@ namespace VectoNotch
             var r = new GlowRing(48, 5.5, 0xFF9BF5A8, 0xFF22C268);
             var t = Ui.Text("", 13, Theme.Text, true);
             t.HorizontalAlignment = HorizontalAlignment.Center;
+            var power = Ui.Icon("bolt", 9, Theme.Solid(Theme.Gpu));
             var g = new Grid();
             g.Children.Add(r);
             g.Children.Add(t);
+            g.Children.Add(power.With(0, 24, 0, 0));
             Add(g, 8, "Battery", null);
-            update.Add(delegate { r.Set(App.Sys.HasBattery ? App.Sys.BatteryPct / 100.0 : 1); t.Text = App.Sys.HasBattery ? App.Sys.BatteryPct.ToString() : "AC"; });
+            var card = (FrameworkElement)Children[Children.Count - 1];
+            update.Add(delegate
+            {
+                r.Set(App.Sys.HasBattery ? App.Sys.BatteryPct / 100.0 : 1); t.Text = App.Sys.HasBattery ? App.Sys.BatteryPct.ToString() : "AC";
+                bool on = App.Sys.HasBattery && App.Sys.Plugged;
+                power.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+                power.Text = App.Sys.Charging ? "bolt" : "plug";
+                t.Margin = new Thickness(0, 0, 0, on ? 9 : 0);
+                var tip = BatteryWidget.State(App.Sys);
+                if (!Equals(card.ToolTip, tip)) card.ToolTip = tip;
+            });
         }
 
         void Sky()

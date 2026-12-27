@@ -106,6 +106,7 @@ namespace VectoNotch
 
             App.Sys.Updated += OnSample;
             App.Audio.Changed += moved => { if (moved && !expanded && Settings.ShowVolumeHud) closed.ShowVolume(); };
+            App.Audio.Headphones += OnHeadphones;
             App.Timer.Finished += OnTimerFinished;
             w.Snap(closed.WantedWidth);
             Apply();
@@ -148,7 +149,7 @@ namespace VectoNotch
             Region(false);
             tray = new TrayIcon(hwnd)
             {
-                Open = () => Open(0, 4), OpenSettings = () => Open(SettingsPage, 4), Quit = Quit
+                Open = () => Open(0, 4), OpenSettings = () => Open(SettingsPage, 4), Quit = Quit, TurnOff = TurnOff
             };
             Settings.Changed += OnSettings;
             // Build the first page while idle so the very first hover is already smooth.
@@ -236,10 +237,11 @@ namespace VectoNotch
             else if (msg == 0x0312) { if (expanded) Close(true); else Open(Math.Max(0, page), 4); }
             else if (msg == TrayIcon.Message) tray.OnMessage(lp.ToInt32() & 0xFFFF);
             else if (msg == 0x007E) Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Place));
-            else if (msg == taskbarCreated && tray != null) { tray.Add(); Tools.Later(1500, Widgets.Start); }
+            else if (msg == taskbarCreated && tray != null) { tray.Add(); App.DesktopCame(); }
             else if (msg == Program.ShowMessage)
             {
-                if (wp.ToInt32() < 0) Quit();
+                if (wp.ToInt32() == -2) TurnOff();
+                else if (wp.ToInt32() < 0) Quit();
                 else Open(Math.Min(wp.ToInt32(), SettingsPage), 4);
             }
             return IntPtr.Zero;
@@ -360,6 +362,10 @@ namespace VectoNotch
         }
 
         public void RequestQuit() { Quit(); }
+
+        /// <summary>Quits and does not come back at the next sign-in. Settings, pins and notes are kept.</summary>
+        public void TurnOff() { Startup.On = false; Quit(); }
+
         public void CloseNow() { hover = false; Close(true); }
 
         // ---- open and close --------------------------------------------------------------
@@ -412,6 +418,7 @@ namespace VectoNotch
             if (page >= 0) pages[page].Hidden();
             w.Tune(0.34, 0.92); h.Tune(0.34, 0.92); reveal.Tune(0.22, 1);
             closed.Update();
+            closed.Touch(CursorInside());
             Go();
         }
 
@@ -471,6 +478,13 @@ namespace VectoNotch
             ((Glyph)gear.Content).Foreground = i == SettingsPage ? Theme.Accent : Theme.Dim;
             if (expanded) { if (!Sample) p.Shown(); p.Refresh(); }
             Go();
+        }
+
+        /// <summary>A page calls this after changing its Body: the notch grows or shrinks to match.</summary>
+        public void Fit(NotchPage p)
+        {
+            p.Height = p.Body;
+            if (page >= 0 && p == pages[page]) Go();
         }
 
         void Go()
@@ -604,6 +618,7 @@ namespace VectoNotch
             base.OnMouseEnter(e);
             if (expanded || hover) return;
             hover = true;
+            closed.Touch(true);
             enteredAt = DateTime.UtcNow;
             Go();
             watch.Start();
@@ -639,8 +654,8 @@ namespace VectoNotch
             var now = DateTime.UtcNow;
             if (!expanded)
             {
-                if (!inside) { if (hover) { hover = false; Go(); } watch.Stop(); return; }
-                if (hover && Settings.OpenOnHover && (now - enteredAt).TotalMilliseconds > (covered ? 190 : 110)) Expand(Math.Max(0, page));
+                if (!inside) { if (hover) { hover = false; Go(); } closed.Touch(false); watch.Stop(); return; }
+                if (hover && Settings.OpenOnHover && (now - enteredAt).TotalMilliseconds > (covered || closed.Smiling ? 190 : 110)) Expand(Math.Max(0, page));
                 return;
             }
             bool pressed = (Native.GetAsyncKeyState(1) & 0x8000) != 0;
@@ -699,7 +714,7 @@ namespace VectoNotch
             Keyboard.Focus(box);
         }
 
-        void EndTyping()
+        public void EndTyping()
         {
             if (!typing) return;
             typing = false;
@@ -735,9 +750,11 @@ namespace VectoNotch
         /// <summary>Short message, in the tab bar when open or in the notch itself when closed.</summary>
         public void Say(string text) { Say(text, 2.4); }
 
-        public void Say(string text, double seconds)
+        public void Say(string text, double seconds) { Say(text, seconds, null); }
+
+        public void Say(string text, double seconds, string glyph)
         {
-            if (!expanded) { closed.ShowMessage(text, seconds); return; }
+            if (!expanded) { closed.ShowMessage(text, seconds, glyph); return; }
             toast.Text = text;
             toastBox.Margin = new Thickness(0, BarHeight + pages[page].Body - 36, 0, 0);
             var a = new DoubleAnimationUsingKeyFrames();
@@ -745,6 +762,18 @@ namespace VectoNotch
             a.KeyFrames.Add(new LinearDoubleKeyFrame(1, TimeSpan.FromSeconds(seconds)));
             a.KeyFrames.Add(new LinearDoubleKeyFrame(0, TimeSpan.FromSeconds(seconds + 0.4)));
             toastBox.BeginAnimation(OpacityProperty, a);
+        }
+
+        /// <summary>Bluetooth headphones say hello, and a moment later how full their battery is.</summary>
+        async void OnHeadphones(string name, bool on)
+        {
+            if (!Settings.ShowDevices) return;
+            Say(name + (on ? " connected" : " disconnected"), 3, "headphones");
+            if (!on) return;
+            await System.Threading.Tasks.Task.Delay(2600);          // they report the level a little later
+            var all = await BluetoothService.List();
+            var d = all == null ? null : all.Find(x => x.Connected && x.Battery >= 0 && x.Name == name);
+            if (d != null) Say(name + "  " + d.Battery + "%", 2.6, "headphones");
         }
 
         void OnTimerFinished()

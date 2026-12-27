@@ -2,11 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using Microsoft.Win32;
 
 namespace VectoNotch
 {
-    /// <summary>Plain key=value settings in %APPDATA%\VectoNotch. No registry except the optional startup entry.</summary>
+    /// <summary>Plain key=value settings in %APPDATA%\VectoNotch. Nothing is kept in the registry.</summary>
     internal static class Settings
     {
 #if PREVIEW
@@ -17,12 +16,11 @@ namespace VectoNotch
 #endif
 
         static readonly string FilePath = Path.Combine(Folder, "settings.ini");
-        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string RunName = "VectoNotch";
 
         public static bool OpenOnHover = true;
         public static bool HideInFullscreen = true;
         public static bool ShowVolumeHud = true;
+        public static bool ShowDevices = true;         // headphones that connect say so in the notch
         public static bool ScrollVolume = true;
         public static bool ClipboardHistory = true;
         public static bool Visualizer = true;
@@ -42,6 +40,10 @@ namespace VectoNotch
         public static string LockOriginal = "";
         /// <summary>Pinned dock entries: file paths or shell:AppsFolder ids. Null until the first import.</summary>
         public static string[] Pins;
+        /// <summary>What was pinned to the Windows taskbar when the dock last looked.</summary>
+        public static string[] TaskbarSeen;
+        /// <summary>Tells whether the taskbar changed since then, without reading all of it.</summary>
+        public static int TaskbarMark;
         /// <summary>0 = clock and CPU, 1 = clock only, 2 = plain notch.</summary>
         public static int IdleContent = 0;
         public static int Accent = 0;
@@ -55,7 +57,7 @@ namespace VectoNotch
         public static int WaterGoal = 2000;
         /// <summary>Off by default: finding lyrics sends the song title to lrclib.net.</summary>
         public static bool Lyrics;
-        /// <summary>Eyes that look out of the closed notch while nobody touches the PC.</summary>
+        /// <summary>The bot face in the closed notch.</summary>
         public static bool Eyes = true;
         /// <summary>Desktop widgets as "name@x,y;name@x,y" in screen pixels.</summary>
         public static string Widgets = "";
@@ -81,6 +83,7 @@ namespace VectoNotch
                 OpenOnHover = Bool(map, "OpenOnHover", OpenOnHover);
                 HideInFullscreen = Bool(map, "HideInFullscreen", HideInFullscreen);
                 ShowVolumeHud = Bool(map, "ShowVolumeHud", ShowVolumeHud);
+                ShowDevices = Bool(map, "ShowDevices", ShowDevices);
                 ScrollVolume = Bool(map, "ScrollVolume", ScrollVolume);
                 ClipboardHistory = Bool(map, "ClipboardHistory", ClipboardHistory);
                 Visualizer = Bool(map, "Visualizer", Visualizer);
@@ -98,6 +101,8 @@ namespace VectoNotch
                 LockOriginal = Str(map, "LockOriginal", LockOriginal);
                 string pins;
                 if (map.TryGetValue("Pins", out pins)) Pins = pins.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries);
+                if (map.TryGetValue("TaskbarSeen", out pins)) TaskbarSeen = pins.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries);
+                TaskbarMark = Int(map, "TaskbarMark", 0, int.MinValue, int.MaxValue);
                 IdleContent = Int(map, "IdleContent", IdleContent, 0, 2);
                 Accent = Int(map, "Accent", Accent, 0, Theme.Accents.Length - 1);
                 Monitor = Int(map, "Monitor", Monitor, 0, 15);
@@ -128,7 +133,7 @@ namespace VectoNotch
                 var lines = new List<string>
                 {
                     "Glass=" + Glass, "Tuck=" + Tuck, "Dock=" + Dock, "DockMagnify=" + DockMagnify, "HideTaskbar=" + HideTaskbar, "MacIcons=" + MacIcons, "LightIcons=" + LightIcons, "LockArt=" + LockArt, "LockLook=" + LockLook, "LockAfter=" + LockAfter, "LockOriginal=" + LockOriginal,
-                    "OpenOnHover=" + OpenOnHover, "HideInFullscreen=" + HideInFullscreen, "ShowVolumeHud=" + ShowVolumeHud,
+                    "OpenOnHover=" + OpenOnHover, "HideInFullscreen=" + HideInFullscreen, "ShowVolumeHud=" + ShowVolumeHud, "ShowDevices=" + ShowDevices,
                     "ScrollVolume=" + ScrollVolume, "ClipboardHistory=" + ClipboardHistory, "Visualizer=" + Visualizer,
                     "Clock24=" + Clock24, "IdleContent=" + IdleContent, "Accent=" + Accent, "Monitor=" + Monitor,
                     "Fahrenheit=" + Fahrenheit, "HanafiAsr=" + HanafiAsr, "PrayerAlert=" + PrayerAlert, "Lyrics=" + Lyrics, "Eyes=" + Eyes,
@@ -137,39 +142,11 @@ namespace VectoNotch
                     "Lat=" + Lat.ToString("0.0000", CultureInfo.InvariantCulture), "Lon=" + Lon.ToString("0.0000", CultureInfo.InvariantCulture)
                 };
                 if (Pins != null) lines.Add("Pins=" + string.Join("|", Pins));
+                if (TaskbarSeen != null) lines.AddRange(new[] { "TaskbarSeen=" + string.Join("|", TaskbarSeen), "TaskbarMark=" + TaskbarMark.ToString(CultureInfo.InvariantCulture) });
                 File.WriteAllLines(FilePath, lines);
             }
             catch (Exception ex) { Log.Write(ex); }
             if (Changed != null) Changed();
-        }
-
-        /// <summary>True only when the startup entry points at this copy of the app.</summary>
-        public static bool RunAtStartup
-        {
-            get
-            {
-                try
-                {
-                    using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
-                    {
-                        var v = k == null ? null : k.GetValue(RunName) as string;
-                        return v != null && v.IndexOf(Program.ExePath, StringComparison.OrdinalIgnoreCase) >= 0;
-                    }
-                }
-                catch { return false; }
-            }
-            set
-            {
-                try
-                {
-                    using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
-                    {
-                        if (value) k.SetValue(RunName, "\"" + Program.ExePath + "\"");
-                        else k.DeleteValue(RunName, false);
-                    }
-                }
-                catch (Exception ex) { Log.Write(ex); }
-            }
         }
 
         static string Str(Dictionary<string, string> m, string k, string d) { string s; return m.TryGetValue(k, out s) ? s : d; }

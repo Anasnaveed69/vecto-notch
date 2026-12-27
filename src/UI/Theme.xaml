@@ -50,6 +50,22 @@
     </Setter>
   </Style>
 
+  <!-- Bare round button inside a capsule: its own content is the whole look -->
+  <Style x:Key="Dot" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <ContentPresenter x:Name="c" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"/>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="c" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="1.06" ScaleY="1.06"/></Setter.Value></Setter></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="c" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.93" ScaleY="0.93"/></Setter.Value></Setter></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style x:Key="Soft" TargetType="Button">
     <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
     <Setter Property="Background" Value="#1EFFFFFF"/>
@@ -158,6 +174,22 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="TextBox">
+          <ScrollViewer x:Name="PART_ContentHost" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style TargetType="PasswordBox">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="#F4F5F7"/>
+    <Setter Property="CaretBrush" Value="#F4F5F7"/>
+    <Setter Property="SelectionBrush" Value="#5AA2FF"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="PasswordBox">
           <ScrollViewer x:Name="PART_ContentHost" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"/>
         </ControlTemplate>
       </Setter.Value>

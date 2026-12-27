@@ -90,7 +90,7 @@ namespace VectoNotch
                 var t = new Thread(delegate()
                 {
                     var pins = ShellItems.TaskbarPins().ToArray();
-                    Dispatcher.BeginInvoke(new Action(delegate { Settings.Pins = pins; Settings.Save(); Refresh(); }));
+                    Dispatcher.BeginInvoke(new Action(delegate { Settings.Pins = Settings.TaskbarSeen = pins; Settings.Save(); Refresh(); }));
                 }) { IsBackground = true };
                 t.SetApartmentState(ApartmentState.STA);
                 t.Start();
@@ -125,8 +125,50 @@ namespace VectoNotch
 
         // ---- contents ------------------------------------------------------------------------
 
+        int mark = Settings.TaskbarSeen == null ? 0 : Settings.TaskbarMark;
+        readonly DateTime follow = DateTime.UtcNow.AddSeconds(Taskbar.Ready ? 3 : 25);      // right after sign-in Store apps cannot be read yet
+
+        /// <summary>Adds what was newly pinned to the Windows taskbar, which is how many programs and people do it.</summary>
+        void Follow()
+        {
+            if (Settings.Pins == null || trial != null || DateTime.UtcNow < follow) return;
+            int now = ShellItems.TaskbarMark();
+            if (now == mark) return;
+            mark = now;
+            var t = new Thread(delegate()
+            {
+                bool all;
+                var list = ShellItems.OnTaskbar(out all);
+                Dispatcher.BeginInvoke(new Action(delegate { Merge(list, all, now); }));
+            }) { IsBackground = true, Priority = ThreadPriority.BelowNormal };
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+        }
+
+        internal void Merge(List<string> list, bool all, int at)
+        {
+            if (trial != null) { mark = 0; return; }            // an icon is being carried: look again afterwards
+            var fresh = ShellItems.NewPins(Settings.Pins, Settings.TaskbarSeen, list);
+            // Something that could not be read just now must not look new the next time.
+            var seen = new List<string>(list);
+            if (!all && Settings.TaskbarSeen != null) foreach (var s in Settings.TaskbarSeen) if (!seen.Contains(s)) seen.Add(s);
+            bool same = Settings.TaskbarSeen != null && string.Join("|", seen) == string.Join("|", Settings.TaskbarSeen);
+            if (!all) at = 0;                                   // the next start looks again
+            if (same && fresh.Count == 0 && at == Settings.TaskbarMark) return;
+            Settings.TaskbarSeen = seen.ToArray();
+            Settings.TaskbarMark = at;
+            if (fresh.Count > 0) Settings.Pins = Insert(Settings.Pins, fresh, -1);
+            Settings.Save();
+            Refresh();
+            foreach (var id in fresh) Get(id).Hop.Velocity = -220;
+            if (fresh.Count > 0) Ticker.Add(Step);
+        }
+
         void Refresh()
         {
+#if !PREVIEW
+            Follow();
+#endif
             var fg = Native.GetForegroundWindow();
             if (fg != hwnd) front = fg;
             var windows = new List<IntPtr>();
@@ -169,8 +211,10 @@ namespace VectoNotch
             var before = new Dictionary<Item, double>();
             foreach (var i in items) before[i] = i.X - Width / 2;
             bool moved = sig.ToString() != signature && items.Count > 0;
+            // The pointer stays on the same icon when others come or go. A click must never reach its neighbour.
+            var under = hot >= 0 && hot < items.Count ? items[hot] : null;
             items = next;
-            if (hot >= items.Count) hot = -1;
+            hot = under == null ? -1 : items.IndexOf(under);
             width.Target = Wide(0);
             Place();
             if (moved) Glide(before);
@@ -235,6 +279,13 @@ namespace VectoNotch
             { "widgets", Sky.Down(0xC59BFF, 0x7A48E0) }, { "download", Sky.Down(0x5FD9F0, 0x1787C2) }, { "trash", Sky.Down(0x808898, 0x434957) }
         };
         static bool IsLight(string id) { return Array.IndexOf(Settings.LightIcons.Split('|'), id) >= 0; }
+        /// <summary>Tries again for programs whose icon could not be read.</summary>
+        public void Mend()
+        {
+            var l = new List<Item>(known.Values).FindAll(i => i.Id != null && i.Image == null);
+            if (l.Count > 0) Paint(l);
+        }
+
         int painted;            // the size and style the icons were made for
         void Repaint()
         {
@@ -683,7 +734,7 @@ namespace VectoNotch
             else Show(active ? i.Windows[i.Windows.Count - 1] : i.Windows[0]);
         }
 
-        static void Folder(string name) { try { Process.Start("explorer.exe", name); } catch (Exception ex) { Log.Write(ex); } }
+        static void Folder(string name) { if (!Taskbar.Ready) return; try { Process.Start("explorer.exe", name); } catch (Exception ex) { Log.Write(ex); } }
 
         static void Show(IntPtr h)
         {

@@ -405,7 +405,8 @@ namespace VectoNotch
     {
         readonly GlowRing ring = new GlowRing(116, 11, 0xFF9BF5A8, 0xFF22C268);
         readonly TextBlock pct = Mid(Big(33, Theme.Text)), state = Mid(Ui.Text("", 12, Theme.Dim, false));
-        readonly Glyph icon = Ui.Icon("battery", 17, Theme.Solid(Theme.Gpu));
+        static readonly Brush Good = Theme.Solid(0xFF4FD69C), Fair = Theme.Solid(0xFFFFB454), Bad = Theme.Solid(0xFFFF7A7A);
+        readonly Glyph icon = Ui.Icon("battery", 17, Good);
         public BatteryWidget()
         {
             this.Rows(-1, 18);
@@ -423,12 +424,22 @@ namespace VectoNotch
         public override void Update()
         {
             var s = App.Sys;
-            bool low = s.HasBattery && !s.Charging && s.BatteryPct <= 20, mid = s.HasBattery && !s.Charging && s.BatteryPct <= 45;
+            bool low = s.HasBattery && !s.Plugged && s.BatteryPct <= 20, mid = s.HasBattery && !s.Plugged && s.BatteryPct <= 45;
             ring.Colours(low ? 0xFFFF9A8A : mid ? 0xFFFFE07A : 0xFF9BF5A8, low ? 0xFFF0384B : mid ? 0xFFFF9F2E : 0xFF22C268);
-            icon.Foreground = Theme.Solid(low ? 0xFFFF7A7A : mid ? 0xFFFFB454 : 0xFF4FD69C);
+            icon.Foreground = low ? Bad : mid ? Fair : Good;
             ring.Set(s.HasBattery ? s.BatteryPct / 100.0 : 1);
             pct.Text = s.HasBattery ? s.BatteryPct + "%" : "AC";
-            state.Text = !s.HasBattery ? "No battery" : s.Charging ? s.BatteryPct >= 100 ? "Full" : "Plugged in" : low ? "Low, plug in soon" : "On battery";
+            icon.Text = !s.HasBattery || (s.Plugged && !s.Charging) ? "plug" : s.Charging ? "bolt" : "battery";
+            state.Text = State(s);
+        }
+
+        /// <summary>The same words everywhere the battery is shown.</summary>
+        public static string State(SystemMonitor s)
+        {
+            if (!s.HasBattery) return "No battery";
+            if (s.Charging) return "Charging";
+            if (s.Plugged) return s.BatteryPct >= 95 ? "Full, plugged in" : "Plugged in, not charging";
+            return s.BatteryPct <= 20 ? "Low, plug in soon" : "On battery";
         }
     }
 
@@ -479,7 +490,7 @@ namespace VectoNotch
             Children.Add(year.With(0, 0, 5, 0).At(0, 0));
             var f = CultureInfo.CurrentCulture.DateTimeFormat;
             var names = new UniformGrid { Columns = 7 };
-            for (int i = 0; i < 7; i++) names.Children.Add(Mid(Ui.Text(f.AbbreviatedDayNames[((int)f.FirstDayOfWeek + i) % 7].Substring(0, 1), 10, Theme.Faint, true)));
+            for (int i = 0; i < 7; i++) names.Children.Add(Mid(Ui.Text(Ui.Start(f.AbbreviatedDayNames[((int)f.FirstDayOfWeek + i) % 7], 1), 10, Theme.Faint, true)));
             Children.Add(names.At(1, 0));
             var first = shown.AddDays(1 - shown.Day);
             int skip = ((int)first.DayOfWeek - (int)f.FirstDayOfWeek + 7) % 7, n = DateTime.DaysInMonth(shown.Year, shown.Month);

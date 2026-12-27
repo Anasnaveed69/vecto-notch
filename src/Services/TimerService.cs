@@ -29,6 +29,17 @@ namespace VectoNotch
             Update();
         }
 
+        /// <summary>A minute more or less. A running countdown keeps running.</summary>
+        public void Add(TimeSpan t)
+        {
+            if (!Running) { Set(Length + t); return; }
+            var rest = Left + t;
+            if (rest < TimeSpan.FromSeconds(1) || rest > TimeSpan.FromHours(12)) return;
+            endsAt += t;
+            Length = Length + t < rest ? rest : Length + t;
+            Update();
+        }
+
         public void Toggle()
         {
             if (Running) { left = Left; Running = false; }

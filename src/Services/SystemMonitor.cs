@@ -34,7 +34,11 @@ namespace VectoNotch
         public double CpuPct, MemPct, GpuPct, DiskPct, DiskRead, DiskWrite, NetDown, NetUp;
         public ulong MemTotal, MemUsed;
         public readonly string CpuName;
-        public bool HasBattery, Charging;
+        public bool HasBattery;
+        /// <summary>A charger is connected. The battery may still not be filling up, for example when it is full or worn.</summary>
+        public bool Plugged;
+        /// <summary>The battery is filling up right now.</summary>
+        public bool Charging;
         public int BatteryPct;
 
         public event Action Updated;
@@ -136,7 +140,8 @@ namespace VectoNotch
             if (!Native.GetSystemPowerStatus(out p)) return;
             HasBattery = (p.BatteryFlag & 128) == 0 && p.BatteryLifePercent <= 100;
             BatteryPct = p.BatteryLifePercent;
-            Charging = p.ACLineStatus == 1;
+            Plugged = p.ACLineStatus == 1;
+            Charging = Plugged && HasBattery && (p.BatteryFlag & 8) != 0;
         }
 
         /// <summary>Sums usage per engine across processes and reports the busiest engine, like Task Manager.</summary>

@@ -35,7 +35,7 @@ namespace VectoNotch
             var f = CultureInfo.CurrentCulture.DateTimeFormat;
             for (int i = 0; i < 7; i++)
             {
-                var t = Ui.Text(f.AbbreviatedDayNames[((int)f.FirstDayOfWeek + i) % 7].Substring(0, 2), 11, Theme.Faint, true);
+                var t = Ui.Text(Ui.Start(f.AbbreviatedDayNames[((int)f.FirstDayOfWeek + i) % 7], 2), 11, Theme.Faint, true);
                 t.HorizontalAlignment = HorizontalAlignment.Center;
                 names.Children.Add(t);
             }

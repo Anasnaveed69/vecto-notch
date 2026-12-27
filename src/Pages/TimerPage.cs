@@ -35,9 +35,9 @@ namespace VectoNotch
             var mid = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             left.MinWidth = 150;
             left.TextAlignment = TextAlignment.Center;
-            mid.Children.Add(Ui.IconButton("minus", 13, 34, "One minute less", () => App.Timer.Set(App.Timer.Length - TimeSpan.FromMinutes(1))));
+            mid.Children.Add(Ui.IconButton("minus", 13, 34, "One minute less", () => App.Timer.Add(TimeSpan.FromMinutes(-1))));
             mid.Children.Add(left);
-            mid.Children.Add(Ui.IconButton("plus", 13, 34, "One minute more", () => App.Timer.Set(App.Timer.Length + TimeSpan.FromMinutes(1))));
+            mid.Children.Add(Ui.IconButton("plus", 13, 34, "One minute more", () => App.Timer.Add(TimeSpan.FromMinutes(1))));
             t.Children.Add(mid.At(1, 0));
 
             var foot = new Grid();

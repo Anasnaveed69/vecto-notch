@@ -37,6 +37,7 @@ namespace VectoNotch
         {
             Start();
             Sample();
+            ControlPage.Sample = new[] { "Home 5G", "Studio Buds", "Studio Buds" };
             var root = App.Window.TakeContent();
             var names = new[] { "home", "music", "tasks", "performance", "control", "weather", "today", "calendar", "clipboard", "shelf", "timer", "notes", "settings" };
             var host = Host(root, W, H, App.Window.GlassForPreview, 0);
@@ -48,6 +49,29 @@ namespace VectoNotch
                 await Task.Delay(150);
                 double h = i < 0 ? 60 : Math.Min(H, App.Window.PageAt(i).Body + NotchWindow.BarHeight + NotchWindow.Bottom + 26);
                 Save(host, h, 0, Path.Combine(folder, (i < 0 ? "closed" : names[i]) + ".png"));
+            }
+            // The lists behind the Wi-Fi and Bluetooth tiles, with made-up names
+            var control = (ControlPage)App.Window.PageAt(NotchWindow.ControlTab);
+            App.Window.Pose(NotchWindow.ControlTab);
+            foreach (var kind in new[] { PanelKind.Wifi, PanelKind.Bluetooth })
+            {
+                control.Panel.Prepare(kind);
+                control.Turn(true);
+                control.Panel.Leave();
+                if (kind == PanelKind.Wifi) control.Panel.Show(WifiState.Ok, new List<WifiNet>
+                {
+                    new WifiNet { Name = "Home 5G", Profile = "Home 5G", Signal = 96, Secure = true, Auth = 9, Connected = true }, new WifiNet { Name = "Studio", Profile = "Studio", Signal = 74, Secure = true, Auth = 7 },
+                    new WifiNet { Name = "Kitchen", Signal = 81, Secure = true, Auth = 7 }, new WifiNet { Name = "Cafe Guest", Signal = 62 },
+                    new WifiNet { Name = "Upstairs", Signal = 48, Secure = true, Auth = 7 }, new WifiNet { Name = "Printer", Signal = 24, Secure = true, Auth = 7 }
+                });
+                else control.Panel.Show(true, new List<BtDevice>
+                {
+                    new BtDevice { Name = "Studio Buds", Id = "1", Address = 1, Connected = true, Battery = 80, Glyph = "headphones", Kind = "Headphones" }, new BtDevice { Name = "Desk Mouse", Id = "2", Address = 2, Connected = true, Battery = 65, Glyph = "mouse", Kind = "Mouse" },
+                    new BtDevice { Name = "Living Room Speaker", Id = "3", Address = 3, Glyph = "speaker", Kind = "Speaker" }, new BtDevice { Name = "Travel Keyboard", Id = "4", Address = 4, Glyph = "keyboard", Kind = "Keyboard" },
+                    new BtDevice { Name = "My Phone", Id = "5", Address = 5, Glyph = "phone", Kind = "Phone" }
+                });
+                await Task.Delay(1500);
+                Save(host, control.Body + NotchWindow.BarHeight + NotchWindow.Bottom + 26, 0, Path.Combine(folder, kind == PanelKind.Wifi ? "wifi.png" : "bluetooth.png"));
             }
             host.Close();
 
@@ -200,7 +224,7 @@ namespace VectoNotch
             }
             s.CpuPct = 0.34; s.MemPct = 0.52; s.NetDown = n * 0.9; s.NetUp = n * 0.1;
             s.MemTotal = 16UL << 30; s.MemUsed = (ulong)(8.3 * (1 << 30));
-            s.HasBattery = true; s.BatteryPct = 82; s.Charging = false;
+            s.HasBattery = true; s.BatteryPct = 82; s.Plugged = s.Charging = true;
 
             App.Media.Active = App.Media.CanSeek = true;
             App.Media.Title = "Northern Lights";

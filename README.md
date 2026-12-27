@@ -40,6 +40,10 @@ Vecto Notch puts a small notch at the top of your screen. Point at it and it ope
 | ![Graphs for CPU, memory, GPU, disk and network](docs/performance.png) | ![Wi-Fi, Bluetooth, brightness, sound and music controls](docs/control.png) |
 | **Weather** | **Music** |
 | ![Forecast by hour and by day](docs/weather.png) | ![Spinning record with synced lyrics](docs/music.png) |
+| **Wi-Fi** | **Bluetooth** |
+| ![Networks in range with their names](docs/wifi.png) | ![Paired devices with their names and battery](docs/bluetooth.png) |
+
+The closed notch has two eyes that follow your mouse, blink, and show how the PC is doing: happy when you come near or plug in the charger, tired under heavy load, sad when the battery runs low.
 
 There are also pages for prayer times and water, a calendar with a to-do list, clipboard history, a file shelf, a timer and stopwatch, and notes.
 
@@ -74,10 +78,15 @@ A full-screen glass clock over your own lock screen picture. The first click or 
 | Open or close the notch | Point at it, or press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> |
 | Change the volume | Scroll over the closed notch |
 | Keep files at hand | Drag them onto the notch |
+| See Wi-Fi networks or Bluetooth devices | Open the control center and click the tile, or hold its round icon |
+| Turn Wi-Fi or Bluetooth on or off | Click the round icon |
+| Choose speakers or headphones | Click the speaker name in the control center |
 | Add something to the dock | Drop a program, shortcut or folder on it, or right-click a running program and choose **Pin to dock** |
+| | Or pin it to the Windows taskbar, for example from the Start menu |
 | Change the order of the dock | Drag an icon to its new place |
 | Unpin or close a program | Right-click its dock icon |
 | Add or remove widgets | Click the purple dock button, or use the gear |
+| Quit, or turn it off completely | Gear, **On and off**. Turning it off brings the Windows taskbar and lock screen back for good |
 | See your widgets | Press <kbd>Win</kbd> + <kbd>D</kbd> |
 
 ## Light on your PC
@@ -86,14 +95,14 @@ Measured on a 2017 laptop (Intel Core i7-7820HQ, 60 Hz screen):
 
 | | |
 |---|---|
-| Size of the program | about 370 KB |
+| Size of the program | about 445 KB |
 | Processor use when idle | close to 0% |
 | Opening the notch and changing pages, with glass | 58 to 59 frames per second |
-| Memory, with dock and widgets | about 190 MB |
+| Memory, with dock and widgets | about 200 MB |
 
 ## Privacy
 
-No account, no tracking, no ads. Your settings, notes and tasks stay in `%APPDATA%\VectoNotch`. Clipboard history is kept in memory only.
+No account, no tracking, no ads. Your settings, notes and tasks stay in `%APPDATA%\VectoNotch`. Clipboard history is kept in memory only. A Wi-Fi password you type goes straight to Windows, which stores it; Vecto Notch does not keep it.
 
 The app goes online in two cases:
 
@@ -120,7 +129,7 @@ cd vecto-notch
 - While the Windows taskbar is hidden, so are the icons in its notification area. Right-click any dock icon to bring the taskbar back.
 - If the app is ended by force, a small helper process puts the taskbar back.
 
-**To remove it:** quit from the gear page, then delete `VectoNotch.exe` and the folder `%APPDATA%\VectoNotch`. If you turned on *Start with Windows*, turn it off first.
+**To remove it:** choose **Turn off completely** on the gear page, then delete `VectoNotch.exe` and the folder `%APPDATA%\VectoNotch`.
 
 ## Contributing
 

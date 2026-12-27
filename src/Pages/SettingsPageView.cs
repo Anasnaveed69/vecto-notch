@@ -13,6 +13,11 @@ namespace VectoNotch
         readonly StackPanel list = new StackPanel();
         readonly StackPanel swatches = new StackPanel { Orientation = Orientation.Horizontal };
 
+        readonly System.Windows.Controls.Primitives.ToggleButton start;
+
+        /// <summary>Asks Windows only when somebody looks, because it takes a moment.</summary>
+        public override async void Shown() { start.IsChecked = await System.Threading.Tasks.Task.Run(() => Startup.On); }
+
         public SettingsPageView()
         {
             Body = 368;
@@ -25,18 +30,21 @@ namespace VectoNotch
             n.Children.Add(Ui.Text("Vecto Notch", 14, Theme.Text, true));
             n.Children.Add(Ui.Text("Version " + Program.Version + ". Free and open source.", 11.5, Theme.Dim, false));
             head.Children.Add(n.At(0, 2));
-            head.Children.Add(Ui.TextButton("Quit", false, () => App.Window.RequestQuit()).At(0, 3));
             Children.Add(head.At(0, 0));
 
+            Section("On and off");
+            start = Make.Switch("Start with Windows", true, v => Startup.On = v);
+            Row("Start with Windows", "Opens as soon as you sign in", start);
+            Switch("Glass lock view", "Comes before the Windows sign-in. Off: Lock goes straight to Windows.", Settings.LockLook, v => Settings.LockLook = v, true);
+            Row("Quit for now", "It comes back at the next sign-in when it starts with Windows", Ui.TextButton("Quit", false, () => App.Window.RequestQuit()));
+            Row("Turn off completely", "The Windows taskbar and lock screen return, and it stays off until you open it", OffButton());
             Section("Desktop widgets");
             list.Children.Add(Chips(Widgets.Ids, Widgets.Label, Widgets.Glyphs, Widgets.Has, Widgets.Toggle, h => Widgets.Changed += h));
             Section("General");
-            Switch("Start with Windows", "Opens quietly when you sign in", Settings.RunAtStartup, v => Settings.RunAtStartup = v, false);
             Choice("Open the notch by", new[] { "Hover", "Click" }, Settings.OpenOnHover ? 0 : 1, v => Settings.OpenOnHover = v == 0);
             Switch("Tuck away over windows", "Shrinks to a thin line so browser tabs stay free. Touch the line to open.", Settings.Tuck, v => Settings.Tuck = v, true);
             Choice("Look", new[] { "Glass", "Black" }, Settings.Glass ? 0 : 1, v => Settings.Glass = v == 0);
             Section("Lock screen");
-            Switch("Glass clock", "The Lock button shows it first. A click or key then opens the Windows sign-in.", Settings.LockLook, v => Settings.LockLook = v, true);
             Choice("Show it when the PC is idle", new[] { "Never", "5 min", "15 min" }, Settings.LockAfter == 5 ? 1 : Settings.LockAfter == 15 ? 2 : 0, v => Settings.LockAfter = v == 1 ? 5 : v == 2 ? 15 : 0);
             Switch("Cards on the Windows lock screen", "Month and prayer times, drawn into your own picture", Settings.LockArt, LockArt.Turn, true);
             Section("Dock");
@@ -56,12 +64,13 @@ namespace VectoNotch
             Choice("Water goal", new[] { "1.5 L", "2 L", "2.5 L", "3 L" }, Math.Max(0, Math.Min(3, (Settings.WaterGoal - 1500) / 500)), v => Settings.WaterGoal = 1500 + v * 500);
             Section("Notch");
             Switch("Lyrics", "Sends the song title and artist to lrclib.net", Settings.Lyrics, v => { Settings.Lyrics = v; Lyrics.Follow(); }, true);
-            Switch("Blinking eyes", "When nobody has touched the PC for a minute", Settings.Eyes, v => Settings.Eyes = v, true);
+            Switch("Bot eyes", "They follow the mouse, smile when you come near and show how the PC feels", Settings.Eyes, v => Settings.Eyes = v, true);
             Choice("When closed, show", new[] { "Clock + CPU", "Clock", "Nothing" }, Settings.IdleContent, v => Settings.IdleContent = v);
             Row("Accent color", null, swatches);
             BuildSwatches();
             Switch("24-hour clock", null, Settings.Clock24, v => Settings.Clock24 = v, true);
             Switch("Volume display", "Shows the level in the notch when it changes", Settings.ShowVolumeHud, v => Settings.ShowVolumeHud = v, true);
+            Switch("Headphones", "Shows their name and battery when they connect", Settings.ShowDevices, v => Settings.ShowDevices = v, true);
             Switch("Scroll to change volume", "Use the mouse wheel over the closed notch", Settings.ScrollVolume, v => Settings.ScrollVolume = v, true);
             Switch("Music visualizer", "Bars that follow the sound", Settings.Visualizer, v => Settings.Visualizer = v, true);
             Switch("Clipboard history", "Kept in memory only, private items are skipped", Settings.ClipboardHistory, v => { Settings.ClipboardHistory = v; if (!v) { App.Clips.Items.Clear(); App.Clips.Clear(); } }, true);
@@ -78,6 +87,22 @@ namespace VectoNotch
 
             var sc = new SmoothScroll { Content = list, Padding = new Thickness(0, 0, 14, 0) };
             Children.Add(sc.At(2, 0));
+        }
+
+        /// <summary>Asks once more, because this also ends the start with Windows.</summary>
+        static Button OffButton()
+        {
+            Button b = null;
+            var calm = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            b = Ui.TextButton("Turn off", false, delegate
+            {
+                if (calm.IsEnabled) { calm.Stop(); App.Window.TurnOff(); return; }
+                b.Content = "Click again";
+                b.Foreground = Theme.Danger;
+                calm.Start();
+            });
+            calm.Tick += delegate { calm.Stop(); b.Content = "Turn off"; b.Foreground = Theme.Text; };
+            return b;
         }
 
         void Section(string name) { list.Children.Add(Ui.Text(name, 11.5, Theme.Accent, true).With(0, list.Children.Count == 0 ? 2 : 18, 0, 6)); }

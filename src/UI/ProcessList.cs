@@ -256,7 +256,8 @@ namespace VectoNotch
         async void EndClicked(ProcGroup g)
         {
             Pending p;
-            if (!pending.TryGetValue(g.Key, out p))
+            // A question nobody answered in time is asked again, instead of ending the program at once.
+            if (!pending.TryGetValue(g.Key, out p) || p.Until < DateTime.UtcNow)
             {
                 pending[g.Key] = new Pending { Until = DateTime.UtcNow.AddSeconds(4) };
                 Hit();

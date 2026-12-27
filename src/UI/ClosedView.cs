@@ -13,7 +13,7 @@ namespace VectoNotch
         enum View { None, Idle, Media, Timer, Volume, Message, Eyes }
 
         readonly Grid idle = Row(), media = Row(), timer = Row(), volume = Row(), message = Row(), eyes = Row();
-        readonly Eyes pair = new Eyes();
+        readonly BotFace face = new BotFace(0.86), listener = new BotFace(0.8), pair = new BotFace(1.12);     // beside the clock, with music, and alone when nobody is there
         readonly TextBlock clock = Ui.Text("", 12.5, Theme.Text, true), cpu = Ui.Text("0%", 11.5, Theme.Dim, true);
         readonly Ring cpuRing = new Ring(14, 2.5, Theme.Cpu, null), timerRing = new Ring(15, 2.5, Theme.Disk, null);
         readonly Border art = new Border { Width = 21, Height = 21, CornerRadius = new CornerRadius(6), Background = Theme.Track };
@@ -21,6 +21,7 @@ namespace VectoNotch
         readonly TextBlock song = Ui.Text("", 12, Theme.Text, true);
         readonly Bars bars = new Bars();
         readonly TextBlock left = Ui.Text("", 12.5, Theme.Text, true), said = Ui.Text("", 12, Theme.Text, true);
+        readonly Glyph saidIcon = Ui.Icon("check", 14, Theme.Accent);
         readonly Glyph volIcon = Ui.Icon("vol3", 14, Theme.Text);
         readonly TextBlock volText = Ui.Text("", 11.5, Theme.Dim, true);
         readonly SliderBar volBar = new SliderBar { Interactive = false, Cursor = null };
@@ -46,6 +47,7 @@ namespace VectoNotch
             stat.Children.Add(cpuRing.With(0, 0, 6, 0));
             stat.Children.Add(cpu);
             idle.Children.Add(stat.At(0, 2));
+            idle.Children.Add(face.At(0, 1));
 
             media.Cols(0, -1, 0);
             media.Margin = new Thickness(9, 0, 13, 0);
@@ -54,6 +56,7 @@ namespace VectoNotch
             song.HorizontalAlignment = HorizontalAlignment.Center;
             media.Children.Add(song.With(10, 0, 10, 0).At(0, 1));
             media.Children.Add(bars.At(0, 2));
+            media.Children.Add(listener.At(0, 1));
 
             timer.Cols(0, -1, 0);
             timer.Children.Add(timerRing.At(0, 0));
@@ -65,16 +68,18 @@ namespace VectoNotch
             volText.HorizontalAlignment = HorizontalAlignment.Right;
             volume.Children.Add(volText.At(0, 2));
 
-            said.HorizontalAlignment = HorizontalAlignment.Center;
-            message.Children.Add(said);
+            var line = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            line.Children.Add(saidIcon.With(0, 0, 8, 0));
+            line.Children.Add(said);
+            message.Children.Add(line);
 
             eyes.Children.Add(pair);
 
             foreach (var g in new[] { idle, media, timer, volume, message, eyes }) Children.Add(g);
 
-            meter.Tick += delegate { bars.Feed(App.Audio.Peak); if (Lyrics.Lines.Count > 0) Sing(); };
+            meter.Tick += delegate { if (Settings.Visualizer) bars.Feed(App.Audio.Peak); if (Lyrics.Lines.Count > 0) Sing(); };
             Lyrics.Changed += delegate { sung = -2; };
-            expire.Tick += delegate { expire.Stop(); Update(); };
+            expire.Tick += delegate { Expire(); };
             App.Media.Changed += OnMedia;
             App.Timer.Tick += delegate { if (!App.Window.Expanded) Update(); };
             IsVisibleChanged += delegate { SetMeter(); };
@@ -95,15 +100,24 @@ namespace VectoNotch
                 lastSong = m.Title;
                 song.Text = m.Title;
                 songUntil = DateTime.UtcNow.AddSeconds(3);     // a new track shows its name for a moment
-                ExpireIn(3.05);
+                Expire();
             }
             Update();
         }
 
-        void ExpireIn(double seconds)
+        /// <summary>
+        /// Looks again when the next short-lived thing is over. There can be several at once: turning the volume
+        /// during a message must not leave the message standing.
+        /// </summary>
+        void Expire()
         {
             expire.Stop();
-            expire.Interval = TimeSpan.FromSeconds(seconds);
+            Update();
+            var now = DateTime.UtcNow;
+            double first = double.MaxValue;
+            foreach (var t in new[] { volUntil, msgUntil, songUntil }) if (t > now) first = Math.Min(first, (t - now).TotalSeconds);
+            if (first == double.MaxValue) return;
+            expire.Interval = TimeSpan.FromSeconds(first + 0.05);
             expire.Start();
         }
 
@@ -116,8 +130,7 @@ namespace VectoNotch
             volBar.Value = a.Volume;
             volBar.InvalidateVisual();
             volUntil = DateTime.UtcNow.AddSeconds(1.6);
-            ExpireIn(1.65);
-            Update();
+            Expire();
         }
 
         int sung = -2;
@@ -125,29 +138,37 @@ namespace VectoNotch
         /// <summary>Puts the line being sung in the notch.</summary>
         void Sing()
         {
+            if (DateTime.UtcNow < songUntil) return;        // the name of the song is still on show, the line follows after it
             int n = Lyrics.Now();
             if (n == sung) return;
             sung = n;
-            if (n < 0 || DateTime.UtcNow < songUntil) return;
+            if (n < 0) { Update(); return; }
             song.Text = Lyrics.Lines[n].Text;
             Update();
         }
 
-        public void ShowMessage(string s, double seconds)
+        public void ShowMessage(string s, double seconds, string glyph)
         {
             said.Text = s;
+            saidIcon.Visibility = glyph == null ? Visibility.Collapsed : Visibility.Visible;
+            if (glyph != null) saidIcon.Text = glyph;
+            // As wide as the words need. The text takes what is left when even that is too much.
+            double w = Ui.Ft(s, Theme.Semi, 12, Theme.Text, 0, VisualTreeHelper.GetDpi(this).PixelsPerDip).Width + (glyph == null ? 0 : 26);
+            msgWidth = Math.Ceiling(Math.Max(190, Math.Min(460, w + 44)));
+            said.MaxWidth = msgWidth - 32 - (glyph == null ? 0 : 26);
             msgUntil = DateTime.UtcNow.AddSeconds(seconds);
-            ExpireIn(seconds + 0.05);
-            Update();
+            Expire();
         }
+
+        double msgWidth = 250;
 
         public void Update()
         {
             var now = DateTime.UtcNow;
             View v = View.Idle;
-            double width = Settings.IdleContent == 0 ? 176 : Settings.IdleContent == 1 ? 104 : 124;
+            double width = Settings.IdleContent == 0 ? Settings.Eyes ? 214 : 176 : Settings.IdleContent == 1 ? Settings.Eyes ? 140 : 104 : 124;
             if (now < volUntil) { v = View.Volume; width = 262; }
-            else if (now < msgUntil) { v = View.Message; width = 250; }
+            else if (now < msgUntil) { v = View.Message; width = msgWidth; }
             else if (App.Timer.Running)
             {
                 v = View.Timer;
@@ -161,6 +182,7 @@ namespace VectoNotch
                 bool named = now < songUntil;
                 bool line = Settings.Lyrics && sung >= 0 && song.Text.Length > 0 && Lyrics.Lines.Count > 0;
                 song.Opacity = named || line ? 1 : 0;
+                listener.Visibility = Settings.Eyes && !named && !line ? Visibility.Visible : Visibility.Collapsed;
                 width = line && !named ? 360 : named ? 300 : 168;
             }
             else if (Settings.Eyes && away) { v = View.Eyes; width = 104; }
@@ -168,9 +190,12 @@ namespace VectoNotch
             {
                 bool both = Settings.IdleContent == 0;
                 ((UIElement)idle.Children[1]).Visibility = both ? Visibility.Visible : Visibility.Collapsed;
-                clock.Visibility = Settings.IdleContent == 2 ? Visibility.Hidden : Visibility.Visible;
-                Grid.SetColumnSpan(clock, both ? 1 : 3);
-                clock.HorizontalAlignment = both ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+                clock.Visibility = Settings.IdleContent == 2 ? Visibility.Collapsed : Visibility.Visible;
+                bool alone = !both && !Settings.Eyes;
+                Grid.SetColumnSpan(clock, alone ? 3 : 1);
+                face.Visibility = Settings.Eyes ? Visibility.Visible : Visibility.Collapsed;
+                face.HorizontalAlignment = Settings.IdleContent == 1 ? HorizontalAlignment.Right : HorizontalAlignment.Center;
+                clock.HorizontalAlignment = !alone ? HorizontalAlignment.Left : HorizontalAlignment.Center;
                 UpdateClock();
             }
             if (v != view)
@@ -178,8 +203,8 @@ namespace VectoNotch
                 Fade(Of(view), 0);
                 view = v;
                 Fade(Of(view), 1);
-                SetMeter();
             }
+            SetMeter();
             bool busy = now < volUntil || now < msgUntil || (v == View.Media && now < songUntil);
             if (width == WantedWidth && busy == Busy) return;
             Busy = busy;
@@ -210,17 +235,56 @@ namespace VectoNotch
             g.BeginAnimation(OpacityProperty, a);
         }
 
-        void SetMeter() { meter.IsEnabled = IsVisible && view == View.Media && Settings.Visualizer; }
+        void SetMeter()
+        {
+            bool on = IsVisible && view == View.Media && (Settings.Visualizer || Settings.Lyrics);
+            if (meter.IsEnabled != on) meter.IsEnabled = on;
+            bars.Visibility = Settings.Visualizer ? Visibility.Visible : Visibility.Hidden;
+        }
 
         public void UpdateClock()
         {
             // Called once a second: after a minute without a key or the mouse, the eyes come out.
             bool a = Native.IdleSeconds() > 60;
-            if (a != away) { away = a; Update(); pair.Awake(a && Settings.Eyes); }
-            if (away) { pair.Blink(); if (view == View.Eyes) return; }
+            if (a != away)
+            {
+                away = a;
+                Update();
+                if (!a) face.Feel(Mood.Wow, 0.8);           // somebody is back
+            }
+            if (Settings.Eyes) Mind();
+            if (view == View.Eyes) return;
             var t = Ui.Clock(DateTime.Now);
             if (clock.Text != t) clock.Text = t;
         }
+
+        bool plugged = App.Sys.Plugged;
+        int hot;
+
+        /// <summary>Once a second: what there is to feel.</summary>
+        void Mind()
+        {
+            var s = App.Sys;
+            if (s.Plugged != plugged)
+            {
+                plugged = s.Plugged;
+                if (plugged) face.Feel(Mood.Happy, 2.5);        // food
+            }
+            // A short peak is nothing to moan about.
+            hot = s.CpuPct > 0.85 ? Math.Min(hot + 1, 8) : Math.Max(0, hot - 2);
+            face.Settle(s.HasBattery && !s.Plugged && s.BatteryPct <= 20 ? Mood.Sad : hot >= 5 ? Mood.Busy : Mood.Calm);
+            pair.Settle(Native.IdleSeconds() > 180 ? Mood.Asleep : Mood.Calm);
+            listener.Settle(face.Resting);
+            foreach (var f in new[] { face, listener, pair }) f.Blink();
+        }
+
+        /// <summary>The pointer is on the closed notch, or was a moment ago.</summary>
+        public void Touch(bool on) { if (Settings.Eyes) foreach (var f in new[] { face, listener, pair }) f.Touch(on); }
+        /// <summary>True when there is a face on show whose smile is worth a moment.</summary>
+        public bool Smiling { get { return Settings.Eyes && (view == View.Idle || view == View.Media) && IsVisible; } }
+#if PREVIEW
+        internal BotFace FaceForPreview { get { return face; } }
+#endif
 
         public void UpdateStats()
         {
@@ -232,45 +296,10 @@ namespace VectoNotch
         }
     }
 
-    /// <summary>Two eyes that look around and blink now and then.</summary>
-    internal sealed class Eyes : FrameworkElement
-    {
-        readonly Spring lid = new Spring(1, 0.16, 1, 0.01), look = new Spring(0, 0.4, 0.9, 0.05);
-        readonly Random rnd = new Random();
-        int wait = 3;
-
-        public Eyes() { Width = 60; Height = 22; }
-        public void Awake(bool on) { lid.Snap(1); look.Snap(0); wait = 3; InvalidateVisual(); }
-
-        /// <summary>Called every second. Most of the time it does nothing.</summary>
-        public void Blink()
-        {
-            if (!IsVisible || --wait > 0) return;
-            wait = 3 + rnd.Next(4);
-            if (rnd.Next(3) == 0) look.Target = rnd.Next(-1, 2) * 7;
-            else lid.Target = 0.08;
-            Ticker.Add(Step);
-        }
-
-        bool Step(double dt)
-        {
-            bool m = lid.Step(dt) | look.Step(dt);
-            if (lid.Target < 1 && lid.Value < 0.14) { lid.Target = 1; m = true; }
-            InvalidateVisual();
-            return m;
-        }
-
-        protected override void OnRender(DrawingContext dc)
-        {
-            double h = 15 * lid.Value;
-            foreach (var x in new[] { 18, 42 }) dc.DrawRoundedRectangle(Theme.Text, null, new Rect(x - 4.5 + look.Value, 11 - h / 2, 9, h), 4.5, Math.Min(4.5, h / 2));
-        }
-    }
-
     internal sealed class BatteryView : FrameworkElement
     {
         int shown = -1;
-        bool charging;
+        bool charging, plugged;
 
         public BatteryView() { Height = 14; VerticalAlignment = VerticalAlignment.Center; }
 
@@ -278,11 +307,12 @@ namespace VectoNotch
         {
             var s = App.Sys;
             Visibility = s.HasBattery ? Visibility.Visible : Visibility.Collapsed;
-            if (shown == s.BatteryPct && charging == s.Charging) return;
+            if (shown == s.BatteryPct && charging == s.Charging && plugged == s.Plugged) return;
             shown = s.BatteryPct;
             charging = s.Charging;
+            plugged = s.Plugged;
             Width = 60;
-            ToolTip = charging ? "Plugged in" : "On battery";
+            ToolTip = BatteryWidget.State(s);
             InvalidateVisual();
         }
 
@@ -292,7 +322,7 @@ namespace VectoNotch
             var t = Ui.Ft(shown + "%", Theme.Semi, 11.5, Theme.Dim, 0, ppd);
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, Width, Height));
             dc.DrawText(t, new Point(31 - t.Width, (Height - t.Height) / 2));
-            Brush fill = charging ? Theme.Solid(Theme.Gpu) : shown <= 20 ? Theme.Danger : Theme.Text;
+            Brush fill = plugged ? Theme.Solid(Theme.Gpu) : shown <= 20 ? Theme.Danger : Theme.Text;
             dc.DrawRoundedRectangle(Theme.Track, null, new Rect(36, 1.5, 21, 11), 3.5, 3.5);
             dc.DrawRoundedRectangle(fill, null, new Rect(38, 3.5, Math.Max(2, 17 * shown / 100.0), 7), 1.8, 1.8);
             dc.DrawRoundedRectangle(Theme.Track, null, new Rect(58, 5, 1.8, 4), 0.9, 0.9);

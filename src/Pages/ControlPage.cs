@@ -17,27 +17,35 @@ namespace VectoNotch
         readonly Glyph note = Ui.Icon("music", 18, Theme.Dim);
         readonly TextBlock title = Ui.Text("", 12.5, Theme.Text, true), artist = Ui.Text("", 11.5, Theme.Dim, false);
         readonly MusicControls music = new MusicControls(false);
+        const double Low = DevicePanel.Low;
+        readonly Grid main = new Grid { Height = Low, VerticalAlignment = VerticalAlignment.Top, RenderTransform = new TranslateTransform() };
+        readonly DevicePanel panel = new DevicePanel { Height = Low, VerticalAlignment = VerticalAlignment.Top, RenderTransform = new TranslateTransform(), Visibility = Visibility.Hidden };
+        readonly Spring turn = new Spring(0, 0.34, 1, 0.002);       // 0 is the tiles, 1 is a list
 
         public ControlPage()
         {
-            Body = 232;
-            this.Cols(188, 10, -1, 10, 188);
+            Body = Low;
+            Children.Add(main);
+            Children.Add(panel);
+            panel.Back += delegate { Turn(false); States(); Names(); };
+            panel.Resized += delegate { if (turn.Target == 1) { Body = panel.Wanted; App.Window.Fit(this); } };
+            main.Cols(188, 10, -1, 10, 188);
 
             var a = new Grid();
             a.Rows(-1, 10, -1, 10, 58);
-            a.Children.Add((wifi = new StateTile("wifi", "Wi-Fi", () => Radio(false, true))).At(0, 0));
-            a.Children.Add((bt = new StateTile("bluetooth", "Bluetooth", () => Radio(true, true))).At(2, 0));
+            a.Children.Add((wifi = new StateTile("wifi", "Wi-Fi", () => Radio(false, true), () => OpenPanel(PanelKind.Wifi))).At(0, 0));
+            a.Children.Add((bt = new StateTile("bluetooth", "Bluetooth", () => Radio(true, true), () => OpenPanel(PanelKind.Bluetooth))).At(2, 0));
             a.Children.Add(Trio(mic = new RoundTile("mic", "Mute microphone", () => Mic(true)), mute = new RoundTile("vol0", "Mute sound", () => App.Audio.ToggleMute()),
                 awake = new RoundTile("cup", "Stay awake", delegate { Tools.KeepAwake = !Tools.KeepAwake; States(); App.Window.Say(Tools.KeepAwake ? "Screen stays on" : "Normal sleep"); })).At(4, 0));
-            Children.Add(a.At(0, 0));
+            main.Children.Add(a.At(0, 0));
 
             var b = new Grid();
             b.Rows(-1, 10, -1);
             b.Children.Add(Slider("Display", bright, brightText, null).At(0, 0));
-            speaker = new Button { Style = (Style)Theme.Res["Ghost"], Height = 24, Padding = new Thickness(0), ToolTip = "Play through the next speaker or headphones" };
-            speaker.Click += delegate { AudioService.NextOutput(n => { if (n != null) App.Window.Say("Playing on " + n); Outputs(); }); };
+            speaker = new Button { Style = (Style)Theme.Res["Ghost"], Height = 24, Padding = new Thickness(0), ToolTip = "Choose speakers or headphones" };
+            speaker.Click += delegate { OpenPanel(PanelKind.Sound); };
             b.Children.Add(Slider("Sound", volume, volText, speaker).At(2, 0));
-            Children.Add(b.At(0, 2));
+            main.Children.Add(b.At(0, 2));
 
             var c = new Grid();
             c.Rows(-1, 10, 58);
@@ -57,7 +65,7 @@ namespace VectoNotch
             card.CornerRadius = new CornerRadius(22);
             c.Children.Add(card.At(0, 0));
             c.Children.Add(Trio(dark = new RoundTile("moon", "Dark mode", delegate { Tools.IsDark = !Tools.IsDark; States(); }), new RoundTile("shot", "Capture the screen", Tools.Screenshot), new RoundTile("lock", "Lock", LockView.FromButton)).At(2, 0));
-            Children.Add(c.At(0, 4));
+            main.Children.Add(c.At(0, 4));
 
             volume.Changed += v => App.Audio.SetVolume(v);
             bright.Changed += delegate(double v) { brightText.Text = Math.Round(v * 100) + "%"; DeviceService.SetBrightness(v); };
@@ -93,11 +101,12 @@ namespace VectoNotch
 
         public override async void Shown()
         {
+            // Always starts with the tiles, even when it was left on a list.
+            if (turn.Target != 0) { turn.Snap(0); Body = Low; App.Window.Fit(this); Draw(); }
             States();
             Music();
             Outputs();
-            Radio(false, false);
-            Radio(true, false);
+            Names();
             Mic(false);
             var b = await DeviceService.GetBrightness();
             bright.Interactive = b.HasValue;
@@ -105,15 +114,54 @@ namespace VectoNotch
             brightText.Text = b.HasValue ? Math.Round(b.Value * 100) + "%" : "Not available";
         }
 
+        public override void Hidden() { panel.Leave(); }
+
+        // ---- lists behind the tiles ------------------------------------------------------------
+
+        public void OpenPanel(PanelKind k) { panel.Open(k); Turn(true); }
+
+        internal DevicePanel Panel { get { return panel; } }
+
+        internal void Turn(bool list)
+        {
+            if (!list) panel.Leave();
+            turn.Target = list ? 1 : 0;
+            Body = list ? panel.Wanted : Low;
+            App.Window.Fit(this);
+            Ticker.Add(Step);
+        }
+
+        bool Step(double dt) { bool m = turn.Step(dt); Draw(); return m; }
+
+        internal void Draw()
+        {
+            double p = turn.Value;
+            Side(main, Math.Max(0, 1 - p * 2.2), -p * 30, turn.Target == 0);
+            Side(panel, Math.Max(0, Math.Min(1, (p - 0.3) / 0.7)), (1 - p) * 30, turn.Target == 1);
+        }
+
+        void Side(Grid g, double opacity, double x, bool active)
+        {
+            bool moving = turn.Value != turn.Target;
+            // Moves as one picture, like the pages do.
+            if (moving != (g.CacheMode != null)) g.CacheMode = moving ? new BitmapCache(VisualTreeHelper.GetDpi(this).PixelsPerDip) : null;
+            g.Opacity = opacity;
+            ((TranslateTransform)g.RenderTransform).X = x;
+            g.Visibility = opacity > 0 ? Visibility.Visible : Visibility.Hidden;
+            g.IsHitTestVisible = active;
+        }
+
+        void Names() { Radio(false, false); Radio(true, false); }
+
         void Outputs()
         {
             AudioService.Outputs((name, count) =>
             {
+                if (Sample != null) name = Sample[2];
                 speaker.Visibility = name == null ? Visibility.Hidden : Visibility.Visible;
-                speaker.IsHitTestVisible = count > 1;
                 var p = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 6, 0) };
                 p.Children.Add(Ui.Text(name ?? "", 12, Theme.Dim, false));
-                if (count > 1) p.Children.Add(Ui.Icon("right", 8, Theme.Dim).With(4, 1, 0, 0));
+                p.Children.Add(Ui.Icon("right", 8, Theme.Dim).With(4, 1, 0, 0));
                 speaker.Content = p;
                 AutomationProperties.SetName(speaker, "Output: " + name);
             });
@@ -122,9 +170,42 @@ namespace VectoNotch
         async void Radio(bool bluetooth, bool toggle)
         {
             var tile = bluetooth ? bt : wifi;
+            int mine = ++asked[bluetooth ? 1 : 0];
+            if (toggle) tile.Waits = true;          // a second click while the radio is still switching would undo the first
             var on = await DeviceService.Radio(bluetooth, toggle);
+            if (toggle) tile.Waits = false;
+            if (mine != asked[bluetooth ? 1 : 0]) return;
             tile.IsEnabled = on.HasValue;
             tile.Set(on == true, on.HasValue ? on.Value ? "On" : "Off" : "Not found");
+            if (on != true) return;
+            if (toggle) await System.Threading.Tasks.Task.Delay(2500);      // give it a moment to connect again
+            var name = await (bluetooth ? BluetoothName() : WifiName());
+            if (mine == asked[bluetooth ? 1 : 0]) tile.Set(true, name ?? (bluetooth ? "On" : "Not connected"));
+        }
+
+        readonly int[] asked = new int[2];
+#if PREVIEW
+        /// <summary>For tools\Preview.cs: network, device and speaker to show instead of the real ones.</summary>
+        internal static string[] Sample;
+#else
+        static readonly string[] Sample = null;
+#endif
+
+        static async System.Threading.Tasks.Task<string> WifiName()
+        {
+            if (Sample != null) return Sample[0];
+            var l = new System.Collections.Generic.List<WifiNet>();
+            if (await WifiService.List(l) != WifiState.Ok) return "On";
+            var n = l.Find(x => x.Connected);
+            return n == null ? null : n.Name;
+        }
+
+        static async System.Threading.Tasks.Task<string> BluetoothName()
+        {
+            if (Sample != null) return Sample[1];
+            var l = await BluetoothService.List();
+            var on = l == null ? null : l.FindAll(d => d.Connected);
+            return on == null || on.Count == 0 ? null : on.Count == 1 ? on[0].Name : on.Count + " devices";
         }
 
         async void Mic(bool toggle)
@@ -157,31 +238,48 @@ namespace VectoNotch
         }
     }
 
-    /// <summary>Capsule with a round icon that fills with the accent colour while on.</summary>
+    /// <summary>
+    /// Capsule with a round icon that fills with the accent colour while on. The icon switches; the rest of the
+    /// capsule, or holding the icon, opens the list behind it.
+    /// </summary>
     internal sealed class StateTile : Button
     {
         readonly Border dot = new Border { Width = 42, Height = 42, CornerRadius = new CornerRadius(21) };
+        readonly Button turn;
         readonly Glyph icon;
         readonly TextBlock state = Ui.Text("", 11.5, Theme.Dim, false);
+        readonly System.Windows.Threading.DispatcherTimer hold = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(420) };
         internal static readonly Brush OnAccent = Theme.Solid(0xFF0B0C0E);
 
-        public StateTile(string glyph, string label, Action click)
+        public StateTile(string glyph, string label, Action toggle, Action open)
         {
             Style = (Style)Theme.Res["Round"];
             Padding = new Thickness(13, 0, 13, 0);
             dot.Child = icon = Ui.Icon(glyph, 18, Theme.Text);
             dot.Background = Theme.Track;
+            turn = new Button { Style = (Style)Theme.Res["Dot"], Content = dot, ToolTip = "Turn on or off. Hold to see the list." };
+            AutomationProperties.SetName(turn, label + " on or off");
             var t = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             t.Children.Add(Ui.Text(label, 13, Theme.Text, true));
             t.Children.Add(state);
             var g = new Grid();
-            g.Cols(0, 12, -1);
-            g.Children.Add(dot.At(0, 0));
+            g.Cols(0, 12, -1, 0);
+            g.Children.Add(turn.At(0, 0));
             g.Children.Add(t.At(0, 2));
+            g.Children.Add(Ui.Icon("right", 9, Theme.Dim).With(4, 0, 0, 0).At(0, 3));
             Content = g;
             AutomationProperties.SetName(this, label);
-            Click += delegate { click(); };
+            Click += (s, e) => { if (e.OriginalSource == this) open(); };
+            turn.Click += (s, e) => { hold.Stop(); if (!waits) toggle(); };
+            turn.PreviewMouseLeftButtonDown += delegate { hold.Start(); };
+            turn.PreviewMouseLeftButtonUp += delegate { hold.Stop(); };
+            turn.MouseLeave += delegate { hold.Stop(); };
+            hold.Tick += delegate { hold.Stop(); if (turn.IsMouseCaptured) turn.ReleaseMouseCapture(); open(); };       // without the mouse the button forgets the press
+            MouseRightButtonUp += (s, e) => { e.Handled = true; open(); };
         }
+
+        bool waits;
+        public bool Waits { set { waits = value; dot.Opacity = value ? 0.55 : 1; } }
 
         public void Set(bool on, string text)
         {

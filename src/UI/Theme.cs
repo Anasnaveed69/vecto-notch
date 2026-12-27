@@ -184,6 +184,9 @@ namespace VectoNotch
                 : string.Format("{0}:{1:00}", t.Minutes, t.Seconds);
         }
 
+        /// <summary>First letters. Some languages have day names of a single one.</summary>
+        public static string Start(string s, int n) { return s.Length <= n ? s : s.Substring(0, n); }
+
         public static string Clock(DateTime t) { return t.ToString(Settings.Clock24 ? "HH:mm" : "h:mm", CultureInfo.InvariantCulture); }
     }
 }
